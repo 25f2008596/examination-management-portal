@@ -137,7 +137,7 @@ class ExaminationRubric(db.Model):
         "Examination",
         back_populates="rubrics"
     )
-
+    scores = db.relationship("RubricScore", back_populates="rubric")
 
 class ExaminerProfile(db.Model):
     __tablename__ = "examiner_profiles"
@@ -169,7 +169,7 @@ class ExaminerProfile(db.Model):
         "ExaminationSlot",
         back_populates="examiner"
     )
-
+    assessments = db.relationship("Assessment", back_populates="examiner")
 
 class ExaminationSlot(db.Model):
     __tablename__ = "examination_slots"
@@ -264,4 +264,85 @@ class Booking(db.Model):
     slot = db.relationship(
         "ExaminationSlot",
         back_populates="bookings"
+    )
+    assessment = db.relationship(
+    "Assessment",
+    back_populates="booking",
+    uselist=False
+)
+class Assessment(db.Model):
+    __tablename__ = "assessments"
+
+    id = db.Column(db.Integer, primary_key=True)
+
+    booking_id = db.Column(
+        db.Integer,
+        db.ForeignKey("bookings.id"),
+        unique=True,
+        nullable=False
+    )
+
+    examiner_id = db.Column(
+        db.Integer,
+        db.ForeignKey("examiner_profiles.id"),
+        nullable=False
+    )
+
+    total_marks = db.Column(db.Float, default=0.0)
+    remarks = db.Column(db.Text)
+    status = db.Column(db.String(20), default="Pending")
+    evaluated_at = db.Column(db.DateTime)
+
+    booking = db.relationship(
+        "Booking",
+        back_populates="assessment"
+    )
+
+    examiner = db.relationship(
+        "ExaminerProfile",
+        back_populates="assessments"
+    )
+
+    rubric_scores = db.relationship(
+        "RubricScore",
+        back_populates="assessment",
+        cascade="all, delete-orphan"
+    )
+
+
+class RubricScore(db.Model):
+    __tablename__ = "rubric_scores"
+
+    id = db.Column(db.Integer, primary_key=True)
+
+    assessment_id = db.Column(
+        db.Integer,
+        db.ForeignKey("assessments.id"),
+        nullable=False
+    )
+
+    rubric_id = db.Column(
+        db.Integer,
+        db.ForeignKey("examination_rubrics.id"),
+        nullable=False
+    )
+
+    marks_awarded = db.Column(db.Float, nullable=False)
+
+    __table_args__ = (
+        db.UniqueConstraint(
+            "assessment_id",
+            "rubric_id",
+            name="uq_assessment_rubric"
+        ),
+    )
+
+    assessment = db.relationship(
+        "Assessment",
+        back_populates="rubric_scores"
+    )
+
+    rubric = db.relationship(
+        "ExaminationRubric",
+        back_populates="scores"
     )
