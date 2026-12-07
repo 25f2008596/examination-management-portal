@@ -1,0 +1,11 @@
+{% extends 'base.html' %}
+{% block title %}Create account · Examination Portal{% endblock %}
+{% block content %}
+<section class="card auth-layout">
+  <aside class="auth-aside"><div><div class="page-kicker">Join the portal</div><h1>Good exam days start with good coordination.</h1><p>Create a Student or Examiner account to keep your examination details close at hand.</p></div><div class="auth-aside-note">Examiner access is reviewed by an Admin before the dashboard opens.</div></aside>
+  <div class="auth-form-panel"><h2>Create your account</h2><p class="text-muted mb-4">A few details and you’re set.</p>
+    <form method="post"><label class="form-label" for="name">Full name</label><input class="form-control mb-3" id="name" name="name" required maxlength="120" autocomplete="name" placeholder="Your name"><label class="form-label" for="email">Email address</label><input class="form-control mb-3" id="email" name="email" type="email" required maxlength="150" autocomplete="email" placeholder="you@example.edu"><label class="form-label" for="role">I’m joining as a</label><select class="form-select mb-3" id="role" name="role"><option>Student</option><option>Examiner</option></select><label class="form-label" for="department">Department <span class="text-muted fw-normal">(for examiners)</span></label><input class="form-control mb-3" id="department" name="department" maxlength="100" placeholder="e.g. Computer Science"><label class="form-label" for="password">Password</label><input class="form-control mb-1" id="password" type="password" name="password" required minlength="8" autocomplete="new-password" placeholder="At least 8 characters"><div class="form-text mb-4">Use 8 or more characters.</div><button class="btn btn-primary w-100 py-2">Create account</button></form>
+    <p class="text-muted small mt-4 mb-0">Admin accounts are created separately. Already registered? <a href="{{ url_for('login') }}">Log in</a></p>
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,20 @@
+{% extends 'base.html' %}
+{% block title %}Admin overview · Examination Portal{% endblock %}
+{% block content %}
+<div class="page-kicker">Admin workspace</div>
+<div class="d-flex justify-content-between align-items-end flex-wrap gap-2 mb-4">
+  <div><h1 class="page-title">Good to see you, {{ g.user.name.split()[0] }}.</h1><p class="page-intro mb-0">A clear view of what’s happening across your examination programme.</p></div>
+  {% if pending_examiners %}<a class="btn btn-outline-primary" href="{{ url_for('examiners') }}">{{ pending_examiners }} examiner{{ '' if pending_examiners == 1 else 's' }} awaiting approval</a>{% endif %}
+</div>
+<section class="row g-3 mb-4" aria-label="Portal totals">
+  {% for label, count in counts.items() %}<div class="col-6 col-md-4 col-lg-2"><article class="card stat-card p-3 h-100"><div class="small text-muted">{{ label|title }}</div><div class="stat-number">{{ count }}</div></article></div>{% endfor %}
+</section>
+<div class="page-kicker">Pick up where you need</div>
+<section class="row g-3 mb-4" aria-label="Management sections">
+  <div class="col-md-6 col-lg-3"><a class="management-tile" href="{{ url_for('courses') }}"><span class="tile-number">01</span><strong>Courses</strong><span>Keep course details and availability in order.</span></a></div>
+  <div class="col-md-6 col-lg-3"><a class="management-tile" href="{{ url_for('examinations') }}"><span class="tile-number">02</span><strong>Examinations</strong><span>Set examination details, dates, and rubrics.</span></a></div>
+  <div class="col-md-6 col-lg-3"><a class="management-tile" href="{{ url_for('examiners') }}"><span class="tile-number">03</span><strong>Examiner team</strong><span>Review registrations and manage access.</span></a></div>
+  <div class="col-md-6 col-lg-3"><a class="management-tile" href="{{ url_for('records') }}"><span class="tile-number">04</span><strong>People &amp; bookings</strong><span>Find students, schedules, and booking records.</span></a></div>
+</section>
+<style>.stat-card{min-height:118px;padding:18px!important}.stat-card .stat-number{margin-top:8px;font-size:34px}</style>
+{% endblock %}

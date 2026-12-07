@@ -1,0 +1,80 @@
+{% extends 'base.html' %}
+{% block title %}{{ title }} · Examination Portal{% endblock %}
+{% block content %}
+<div class="page-kicker">{{ g.user.role }} overview</div>
+<div class="d-flex justify-content-between align-items-end flex-wrap gap-3 mb-4">
+  <div><h1 class="page-title">{{ title }}</h1><p class="page-intro mb-0">Welcome back, {{ g.user.name.split()[0] }}. Here’s the latest on your examination activity.</p></div>
+  <div class="text-muted small">Your account · <strong>{{ g.user.email }}</strong></div>
+</div>
+
+<section aria-label="Summary" class="row g-3 mb-4">
+  {% for label, count in counts.items() %}
+  <div class="col-6 col-lg-3">
+    <article class="card stat-card h-100 p-3 p-lg-4" style="--stat-accent: {{ ['#176b63', '#cf7158', '#d6a94f', '#829b85'][loop.index0 % 4] }}">
+      <div class="stat-topline"><span class="stat-dot"></span><span class="stat-label">{{ label }}</span></div>
+      <div class="stat-number">{{ count }}</div>
+      <div class="stat-note">{{ 'Across your account' if g.user.role == 'Student' else 'Current total' }}</div>
+    </article>
+  </div>
+  {% endfor %}
+</section>
+
+{% if g.user.role == 'Student' and not bookings %}
+<section class="card welcome-panel p-4 p-lg-5 mb-4" aria-labelledby="welcome-heading">
+  <div class="welcome-mark" aria-hidden="true">E</div>
+  <div class="welcome-copy">
+    <div class="page-kicker">Your exam calendar</div>
+    <h2 id="welcome-heading">A little room to get ready.</h2>
+    <p>Your bookings, upcoming examinations, and published feedback will appear here. There’s nothing on your schedule just yet.</p>
+  </div>
+  <div class="welcome-rule" aria-hidden="true"></div>
+</section>
+{% elif g.user.role == 'Examiner' and not slots %}
+<section class="card empty-panel p-4 p-lg-5 mb-4">
+  <div class="page-kicker">Your examination desk</div>
+  <h2 class="h3 mb-2">No slots assigned yet</h2>
+  <p class="text-muted mb-0">Once an examination slot is set up for you, its schedule and booked students will show here.</p>
+</section>
+{% endif %}
+
+{% if slots %}
+<section class="card data-panel mb-4" aria-labelledby="slots-heading">
+  <div class="panel-heading"><div><div class="page-kicker">Your schedule</div><h2 id="slots-heading" class="h3 mb-0">Examination slots</h2></div><span class="count-pill">{{ slots|length }} total</span></div>
+  <div class="table-responsive"><table class="table mb-0"><thead><tr><th>Examination</th><th>Date</th><th>Time</th><th>Students</th><th>Status</th></tr></thead><tbody>
+  {% for s in slots %}<tr><td class="fw-semibold">{{ s.examination.name }}</td><td>{{ s.slot_date.strftime('%d %b %Y') }}</td><td>{{ s.start_time.strftime('%I:%M %p') }}–{{ s.end_time.strftime('%I:%M %p') }}</td><td>{{ s.capacity-s.available_seats }} <span class="text-muted">/ {{ s.capacity }}</span></td><td><span class="status-pill status-{{ s.status|lower }}">{{ s.status }}</span></td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% endif %}
+
+{% if bookings %}
+<section class="card data-panel" aria-labelledby="bookings-heading">
+  <div class="panel-heading"><div><div class="page-kicker">{{ 'Participant list' if g.user.role == 'Examiner' else 'Your history' }}</div><h2 id="bookings-heading" class="h3 mb-0">{{ 'Students booked into your slots' if g.user.role == 'Examiner' else 'Bookings and results' }}</h2></div><span class="count-pill">{{ bookings|length }} records</span></div>
+  <div class="table-responsive"><table class="table mb-0"><thead><tr>{% if g.user.role == 'Examiner' %}<th>Student</th>{% endif %}<th>Examination</th><th>Schedule</th><th>Booking</th>{% if g.user.role == 'Student' %}<th>Result</th>{% endif %}</tr></thead><tbody>
+  {% for b in bookings %}<tr>{% if g.user.role == 'Examiner' %}<td class="fw-semibold">{{ b.student.name }}</td>{% endif %}<td class="fw-semibold">{{ b.slot.examination.name }}</td><td>{{ b.slot.slot_date.strftime('%d %b %Y') }} · {{ b.slot.start_time.strftime('%I:%M %p') }}</td><td><span class="status-pill status-{{ b.status|lower }}">{{ b.status }}</span></td>{% if g.user.role == 'Student' %}<td>{% if b.assessment and b.assessment.status == 'Published' %}<strong>{{ b.assessment.total_marks }}</strong><span class="d-block small text-muted">{{ b.assessment.remarks or 'Feedback published' }}</span>{% else %}<span class="text-muted">Not published</span>{% endif %}</td>{% endif %}</tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% endif %}
+
+<style>
+  .stat-card { position: relative; min-height: 152px; }
+  .stat-topline { display:flex; align-items:center; gap:9px; color:var(--muted); font-size:12px; font-weight:650; }
+  .stat-dot { width:8px; height:8px; border-radius:50%; background:var(--stat-accent, var(--teal)); }
+  .stat-number { margin-top:12px; color:var(--ink); font:700 38px/1 Georgia, "Times New Roman", serif; letter-spacing:-.04em; }
+  .stat-note { margin-top:10px; color:#89948c; font-size:11px; }
+  .welcome-panel { position:relative; display:flex; align-items:center; gap:25px; min-height:220px; background:#e8efe7; }
+  .welcome-mark { flex:0 0 82px; width:82px; height:82px; display:grid; place-items:center; border:1px solid #bdcdbf; border-radius:50%; color:var(--teal); font:italic 42px Georgia,serif; }
+  .welcome-copy { max-width:590px; }
+  .welcome-copy h2 { margin-bottom:8px; font-size:clamp(25px,3vw,34px); }
+  .welcome-copy p { margin:0; color:#586d64; line-height:1.7; }
+  .welcome-rule { align-self:stretch; width:6px; margin-left:auto; border-radius:5px; background:var(--coral); }
+  .empty-panel { min-height:175px; justify-content:center; }
+  .data-panel { padding:0 20px 8px; }
+  .panel-heading { min-height:98px; display:flex; align-items:center; justify-content:space-between; gap:14px; }
+  .count-pill { padding:6px 10px; border:1px solid var(--line); border-radius:999px; color:var(--muted); font-size:11px; white-space:nowrap; }
+  .status-pill { display:inline-block; padding:5px 9px; border-radius:999px; background:#edf1ea; color:#506958; font-size:10px; font-weight:750; letter-spacing:.035em; }
+  .status-booked, .status-available { background:#e4f0e8; color:#285c48; }
+  .status-cancelled { background:#f7e6df; color:#8c4939; }
+  .status-completed { background:#e8edf0; color:#526876; }
+  @media (max-width:600px) { .welcome-panel { align-items:flex-start; gap:15px; padding:24px !important; } .welcome-mark { flex-basis:52px; width:52px; height:52px; font-size:28px; } .welcome-rule { display:none; } .data-panel { padding:0 12px 5px; } .panel-heading { min-height:84px; } }
+</style>
+{% endblock %}

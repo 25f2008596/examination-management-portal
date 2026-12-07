@@ -1,0 +1,17 @@
+{% extends 'base.html' %}
+{% block title %}Examination Portal · Make exam days clearer{% endblock %}
+{% block content %}
+<section class="hero-panel">
+  <div class="hero-copy">
+    <div class="page-kicker">For the people behind every exam</div>
+    <h1 class="hero-title">A clearer way to run examination day.</h1>
+    <p class="lead">Keep courses, schedules, examiner availability, and student bookings together—so everyone knows what comes next.</p>
+    <div class="hero-actions"><a class="btn btn-primary btn-lg px-4" href="{{ url_for('register') }}">Create an account</a><a class="btn btn-outline-primary btn-lg px-4" href="{{ url_for('login') }}">Log in</a></div>
+  </div>
+</section>
+<div class="row g-3 mt-4">
+  <div class="col-md-4"><article class="card p-4 h-100"><div class="page-kicker">01 · Plan</div><h2 class="h4">Set the schedule</h2><p class="text-muted mb-0">Admins organize courses, examination windows, and evaluation criteria.</p></article></div>
+  <div class="col-md-4"><article class="card p-4 h-100"><div class="page-kicker">02 · Prepare</div><h2 class="h4">Bring teams together</h2><p class="text-muted mb-0">Examiners manage their availability and see the students booked into each slot.</p></article></div>
+  <div class="col-md-4"><article class="card p-4 h-100"><div class="page-kicker">03 · Participate</div><h2 class="h4">Keep students informed</h2><p class="text-muted mb-0">Students can follow their examination schedule, booking history, and feedback.</p></article></div>
+</div>
+{% endblock %}
