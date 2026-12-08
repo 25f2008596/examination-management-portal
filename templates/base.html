@@ -102,6 +102,7 @@
     .auth-form-panel { padding: clamp(24px, 5vw, 48px); }
     .auth-form-panel h2 { margin-bottom: 7px; font-size: 25px; }
     .management-tile { display: block; height: 100%; padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--ink); text-decoration: none; transition: transform .15s ease, box-shadow .15s ease; }
+    .btn-outline-danger { border-color: #e3b5a8; color: #9c4938; }
     .management-tile:hover { color: var(--ink); transform: translateY(-2px); box-shadow: var(--shadow); }
     .management-tile strong { display: block; margin: 9px 0 5px; font: 700 20px Georgia, serif; }
     .management-tile span { color: var(--muted); font-size: 12px; line-height: 1.55; }
@@ -139,6 +140,9 @@
         {% elif g.user.role == 'Examiner' %}
           <a class="nav-item-link" href="{{ url_for('create_examiner_slot') }}">Add a slot</a>
           <a class="nav-item-link" href="{{ url_for('examiner_profile') }}">My profile</a>
+        {% elif g.user.role == 'Student' %}
+          <a class="nav-item-link" href="{{ url_for('student_examinations') }}">Examinations</a>
+          <a class="nav-item-link" href="{{ url_for('student_profile') }}">My profile</a>
         {% endif %}
       </div>
       <div class="account-tools">

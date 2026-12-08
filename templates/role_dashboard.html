@@ -6,6 +6,7 @@
   <div><h1 class="page-title">{{ title }}</h1><p class="page-intro mb-0">Welcome back, {{ g.user.name.split()[0] }}. Here’s the latest on your examination activity.</p></div>
   <div class="text-muted small">Your account · <strong>{{ g.user.email }}</strong></div>
 </div>
+{% if g.user.role == 'Student' %}<div class="d-flex flex-wrap gap-2 mb-4"><a class="btn btn-primary" href="{{ url_for('student_examinations') }}">Browse examinations</a><a class="btn btn-outline-primary" href="{{ url_for('student_profile') }}">Update profile</a></div>{% endif %}
 
 <section aria-label="Summary" class="row g-3 mb-4">
   {% for label, count in counts.items() %}
@@ -26,6 +27,7 @@
     <div class="page-kicker">Your exam calendar</div>
     <h2 id="welcome-heading">A little room to get ready.</h2>
     <p>Your bookings, upcoming examinations, and published feedback will appear here. There’s nothing on your schedule just yet.</p>
+    <a class="btn btn-primary mt-3" href="{{ url_for('student_examinations') }}">Find an examination</a>
   </div>
   <div class="welcome-rule" aria-hidden="true"></div>
 </section>
@@ -49,8 +51,8 @@
 {% if bookings %}
 <section class="card data-panel" aria-labelledby="bookings-heading">
   <div class="panel-heading"><div><div class="page-kicker">{{ 'Participant list' if g.user.role == 'Examiner' else 'Your history' }}</div><h2 id="bookings-heading" class="h3 mb-0">{{ 'Students booked into your slots' if g.user.role == 'Examiner' else 'Bookings and results' }}</h2></div><span class="count-pill">{{ bookings|length }} records</span></div>
-  <div class="table-responsive"><table class="table mb-0"><thead><tr>{% if g.user.role == 'Examiner' %}<th>Student</th>{% endif %}<th>Examination</th><th>Schedule</th><th>Booking</th>{% if g.user.role == 'Student' %}<th>Result</th>{% endif %}</tr></thead><tbody>
-  {% for b in bookings %}<tr>{% if g.user.role == 'Examiner' %}<td class="fw-semibold">{{ b.student.name }}</td>{% endif %}<td class="fw-semibold">{{ b.slot.examination.name }}</td><td>{{ b.slot.slot_date.strftime('%d %b %Y') }} · {{ b.slot.start_time.strftime('%I:%M %p') }}</td><td><span class="status-pill status-{{ b.status|lower }}">{{ b.status }}</span></td>{% if g.user.role == 'Student' %}<td>{% if b.assessment and b.assessment.status == 'Published' %}<strong>{{ b.assessment.total_marks }}</strong><span class="d-block small text-muted">{{ b.assessment.remarks or 'Feedback published' }}</span>{% else %}<span class="text-muted">Not published</span>{% endif %}</td>{% endif %}</tr>{% endfor %}
+  <div class="table-responsive"><table class="table mb-0"><thead><tr>{% if g.user.role == 'Examiner' %}<th>Student</th>{% endif %}<th>Examination</th><th>Schedule</th><th>Booking</th>{% if g.user.role == 'Student' %}<th>Result &amp; feedback</th><th>Action</th>{% endif %}</tr></thead><tbody>
+  {% for b in bookings %}<tr>{% if g.user.role == 'Examiner' %}<td class="fw-semibold">{{ b.student.name }}</td>{% endif %}<td class="fw-semibold">{{ b.slot.examination.name }}</td><td>{{ b.slot.slot_date.strftime('%d %b %Y') }} · {{ b.slot.start_time.strftime('%I:%M %p') }}</td><td><span class="status-pill status-{{ b.status|lower }}">{{ b.status }}</span></td>{% if g.user.role == 'Student' %}<td>{% if b.assessment and b.assessment.status == 'Published' %}<strong>{{ b.assessment.total_marks }} / {{ b.slot.examination.maximum_marks }}</strong><span class="d-block small text-muted">{{ b.assessment.remarks or 'Feedback published' }}</span>{% else %}<span class="text-muted">Not published</span>{% endif %}</td><td>{% if b.status == 'Booked' and b.slot.examination.booking_end and now < b.slot.examination.booking_end %}<form method="post" action="{{ url_for('cancel_student_booking',booking_id=b.id) }}"><button class="btn btn-sm btn-outline-danger">Cancel booking</button></form>{% else %}<span class="text-muted">—</span>{% endif %}</td>{% endif %}</tr>{% endfor %}
   </tbody></table></div>
 </section>
 {% endif %}

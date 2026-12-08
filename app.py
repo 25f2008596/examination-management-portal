@@ -4,7 +4,8 @@ from functools import wraps
 
 from flask import (Flask, abort, flash, g, redirect, render_template, request,
                    session, url_for)
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import func, update
+from sqlalchemy.exc import IntegrityError, OperationalError
 from models import (Assessment, Booking, Course, Examination,
                     ExaminationRubric, ExaminationSlot, ExaminerProfile,
                     RubricScore, User, db)
@@ -68,6 +69,16 @@ def create_app(test_config=None):
             and exam.slot_creation_start
             and exam.slot_creation_end
             and exam.slot_creation_start <= now <= exam.slot_creation_end
+        )
+
+    def student_booking_is_open(exam, now=None):
+        now = now or datetime.now()
+        return bool(
+            exam.course.status == "Active"
+            and exam.status == "Booking Open"
+            and exam.booking_start
+            and exam.booking_end
+            and exam.booking_start <= now <= exam.booking_end
         )
 
     def slot_can_be_changed(slot, now=None):
@@ -688,8 +699,215 @@ def create_app(test_config=None):
     @app.route("/student")
     @roles_required("Student")
     def student_dashboard():
-        bookings = Booking.query.filter_by(student_id=g.user.id).order_by(Booking.booking_date.desc()).all()
-        return render_template("role_dashboard.html", title="Student dashboard", slots=[], bookings=bookings, counts={"Available examinations": Examination.query.filter_by(status="Booking Open").count(), "My bookings": len(bookings), "Upcoming examinations": sum(1 for b in bookings if b.status == "Booked"), "Published results": sum(1 for b in bookings if b.assessment and b.assessment.status == "Published")})
+        now, today = datetime.now(), date.today()
+        bookings = Booking.query.join(ExaminationSlot).filter(
+            Booking.student_id == g.user.id
+        ).order_by(ExaminationSlot.slot_date, ExaminationSlot.start_time).all()
+        bookable = [exam for exam in Examination.query.join(Course).filter(
+            Course.status == "Active", Examination.status == "Booking Open"
+        ).all() if student_booking_is_open(exam, now)]
+        counts = {
+            "Available examinations": len(bookable),
+            "My bookings": len(bookings),
+            "Upcoming examinations": sum(
+                1 for booking in bookings
+                if booking.status == "Booked" and booking.slot.slot_date >= today
+            ),
+            "Published results": sum(
+                1 for booking in bookings
+                if booking.assessment and booking.assessment.status == "Published"
+            ),
+        }
+        return render_template(
+            "role_dashboard.html", title="Student dashboard", slots=[],
+            bookings=bookings, counts=counts, now=now, today=today,
+        )
+
+    @app.route("/student/profile", methods=["GET", "POST"])
+    @roles_required("Student")
+    def student_profile():
+        if request.method == "POST":
+            name = request.form.get("name", "").strip()
+            email = request.form.get("email", "").strip().lower()
+            duplicate = User.query.filter(
+                User.email == email, User.id != g.user.id
+            ).first()
+            if not name or len(name) > 120 or "@" not in email or len(email) > 150 or duplicate:
+                flash("Enter a name and a valid email address that is not already in use.", "danger")
+            else:
+                g.user.name, g.user.email = name, email
+                db.session.commit()
+                flash("Your profile has been updated.", "success")
+                return redirect(url_for("student_profile"))
+        return render_template("student_profile.html")
+
+    @app.route("/student/examinations")
+    @roles_required("Student")
+    def student_examinations():
+        now = datetime.now()
+        query = Examination.query.join(Course).filter(
+            Course.status == "Active",
+            Examination.status.in_(
+                ["Slot Creation", "Booking Open", "Closed", "Completed"]
+            ),
+        )
+        search = request.args.get("q", "").strip()
+        course_id = request.args.get("course_id", type=int)
+        exam_type = request.args.get("type", "").strip()
+        availability = request.args.get("availability", "all")
+        if search:
+            pattern = "%" + search + "%"
+            query = query.filter(
+                Examination.name.ilike(pattern)
+                | Examination.examination_type.ilike(pattern)
+                | Course.course_code.ilike(pattern)
+                | Course.course_name.ilike(pattern)
+            )
+        if course_id:
+            query = query.filter(Examination.course_id == course_id)
+        if exam_type in ("Viva", "Practical", "Project Demo", "Assessment"):
+            query = query.filter(Examination.examination_type == exam_type)
+        exams = query.order_by(Course.course_code, Examination.name).all()
+        if availability == "open":
+            exams = [exam for exam in exams if student_booking_is_open(exam, now)]
+        elif availability == "closed":
+            exams = [exam for exam in exams if not student_booking_is_open(exam, now)]
+        slot_counts = {}
+        for exam in exams:
+            slots = ExaminationSlot.query.filter_by(
+                examination_id=exam.id
+            ).filter(ExaminationSlot.status != "Cancelled").all()
+            slot_counts[exam.id] = sum(
+                1 for slot in slots
+                if slot.status == "Available" and slot.available_seats > 0
+            )
+        return render_template(
+            "student_examinations.html",
+            examinations=exams,
+            courses=Course.query.filter_by(status="Active").order_by(Course.course_code).all(),
+            types=["Viva", "Practical", "Project Demo", "Assessment"],
+            slot_counts=slot_counts,
+            now=now,
+            student_booking_is_open=student_booking_is_open,
+        )
+
+    @app.route("/student/examinations/<int:exam_id>")
+    @roles_required("Student")
+    def student_examination_detail(exam_id):
+        exam = Examination.query.get_or_404(exam_id)
+        if exam.course.status != "Active" or exam.status == "Draft":
+            abort(404)
+        now = datetime.now()
+        slots = ExaminationSlot.query.filter_by(
+            examination_id=exam.id
+        ).filter(ExaminationSlot.status != "Cancelled").order_by(
+            ExaminationSlot.slot_date, ExaminationSlot.start_time
+        ).all()
+        existing_booking = Booking.query.join(ExaminationSlot).filter(
+            Booking.student_id == g.user.id,
+            Booking.status.in_(["Booked", "Completed"]),
+            ExaminationSlot.examination_id == exam.id,
+        ).first()
+        return render_template(
+            "student_examination_detail.html",
+            exam=exam,
+            slots=slots,
+            existing_booking=existing_booking,
+            booking_open=student_booking_is_open(exam, now),
+            today=date.today(),
+            current_time=datetime.now().time(),
+        )
+
+    @app.route("/student/slots/<int:slot_id>/book", methods=["POST"])
+    @roles_required("Student")
+    def book_exam_slot(slot_id):
+        slot = ExaminationSlot.query.get_or_404(slot_id)
+        try:
+            # Obtain SQLite's writer lock before checking duplicates and capacity.
+            db.session.execute(
+                update(ExaminationSlot)
+                .where(ExaminationSlot.id == slot.id)
+                .values(status=ExaminationSlot.status)
+            )
+            slot = ExaminationSlot.query.get_or_404(slot_id)
+            exam = slot.examination
+            if not student_booking_is_open(exam):
+                flash("Student booking is not open for this examination.", "warning")
+            elif datetime.combine(slot.slot_date, slot.start_time) <= datetime.now():
+                flash("This examination slot has already started.", "warning")
+            elif slot.status in ("Cancelled", "Completed"):
+                flash("This examination slot is no longer available.", "warning")
+            else:
+                duplicate = Booking.query.join(ExaminationSlot).filter(
+                    Booking.student_id == g.user.id,
+                    Booking.status.in_(["Booked", "Completed"]),
+                    ExaminationSlot.examination_id == exam.id,
+                ).first()
+                if duplicate:
+                    flash("You already have an active or completed booking for this examination.", "warning")
+                else:
+                    booked_count = db.session.query(func.count(Booking.id)).filter(
+                        Booking.slot_id == slot.id,
+                        Booking.status == "Booked",
+                    ).scalar()
+                    if booked_count >= slot.capacity:
+                        slot.status = "Full"
+                        flash("This slot is full. Choose another available time.", "warning")
+                    else:
+                        if slot.status == "Full":
+                            slot.status = "Available"
+                        db.session.add(Booking(
+                            student_id=g.user.id,
+                            slot_id=slot.id,
+                            status="Booked",
+                        ))
+                        db.session.flush()
+                        if booked_count + 1 >= slot.capacity:
+                            slot.status = "Full"
+                        db.session.commit()
+                        flash("Your examination slot is booked.", "success")
+                        return redirect(url_for("student_dashboard"))
+            db.session.commit()
+        except (IntegrityError, OperationalError):
+            db.session.rollback()
+            flash("The slot changed while you were booking. Please try again.", "warning")
+        return redirect(url_for("student_examination_detail", exam_id=slot.examination_id))
+
+    @app.route("/student/bookings/<int:booking_id>/cancel", methods=["POST"])
+    @roles_required("Student")
+    def cancel_student_booking(booking_id):
+        booking = Booking.query.filter_by(
+            id=booking_id, student_id=g.user.id
+        ).first_or_404()
+        slot = booking.slot
+        try:
+            db.session.execute(
+                update(ExaminationSlot)
+                .where(ExaminationSlot.id == slot.id)
+                .values(status=ExaminationSlot.status)
+            )
+            if booking.status != "Booked":
+                flash("Only an active booking can be cancelled.", "warning")
+            elif (not slot.examination.booking_end
+                  or datetime.now() >= slot.examination.booking_end):
+                flash("The booking cancellation deadline has passed.", "warning")
+            else:
+                booking.status = "Cancelled"
+                db.session.flush()
+                remaining = db.session.query(func.count(Booking.id)).filter(
+                    Booking.slot_id == slot.id,
+                    Booking.status == "Booked",
+                ).scalar()
+                if slot.status == "Full" and remaining < slot.capacity:
+                    slot.status = "Available"
+                db.session.commit()
+                flash("Your booking has been cancelled.", "success")
+                return redirect(url_for("student_dashboard"))
+            db.session.commit()
+        except OperationalError:
+            db.session.rollback()
+            flash("The booking changed while you were cancelling it. Please try again.", "warning")
+        return redirect(url_for("student_dashboard"))
 
     @app.errorhandler(403)
     def forbidden(_error):
