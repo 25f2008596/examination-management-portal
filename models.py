@@ -7,6 +7,22 @@ from werkzeug.security import generate_password_hash, check_password_hash
 
 db = SQLAlchemy()
 
+examination_assignments = db.Table(
+    "examination_assignments",
+    db.Column(
+        "examination_id",
+        db.Integer,
+        db.ForeignKey("examinations.id"),
+        primary_key=True,
+    ),
+    db.Column(
+        "examiner_id",
+        db.Integer,
+        db.ForeignKey("examiner_profiles.id"),
+        primary_key=True,
+    ),
+)
+
 
 class User(db.Model):
     __tablename__ = "users"
@@ -110,6 +126,12 @@ class Examination(db.Model):
         back_populates="examination"
     )
 
+    assigned_examiners = db.relationship(
+        "ExaminerProfile",
+        secondary=examination_assignments,
+        back_populates="assigned_examinations",
+    )
+
 
 class ExaminationRubric(db.Model):
     __tablename__ = "examination_rubrics"
@@ -170,6 +192,11 @@ class ExaminerProfile(db.Model):
         back_populates="examiner"
     )
     assessments = db.relationship("Assessment", back_populates="examiner")
+    assigned_examinations = db.relationship(
+        "Examination",
+        secondary=examination_assignments,
+        back_populates="assigned_examiners",
+    )
 
 class ExaminationSlot(db.Model):
     __tablename__ = "examination_slots"

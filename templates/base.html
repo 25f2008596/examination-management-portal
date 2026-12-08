@@ -136,6 +136,9 @@
           <a class="nav-item-link" href="{{ url_for('examinations') }}">Examinations</a>
           <a class="nav-item-link" href="{{ url_for('examiners') }}">Examiners</a>
           <a class="nav-item-link" href="{{ url_for('records') }}">Records</a>
+        {% elif g.user.role == 'Examiner' %}
+          <a class="nav-item-link" href="{{ url_for('create_examiner_slot') }}">Add a slot</a>
+          <a class="nav-item-link" href="{{ url_for('examiner_profile') }}">My profile</a>
         {% endif %}
       </div>
       <div class="account-tools">

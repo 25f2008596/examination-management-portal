@@ -1,1 +1,54 @@
-{% extends 'base.html' %}{% block content %}<h1 class="h2">Examinations</h1><div class="row g-3"><div class="col-lg-5"><form class="card p-3" method="post"><h2 class="h5">{{ 'Edit' if editing else 'Create' }} examination</h2><input type="hidden" name="exam_id" value="{{ editing.id if editing else '' }}"><label class="form-label">Course</label><select class="form-select mb-2" name="course_id" required>{% for c in courses %}<option value="{{ c.id }}" {% if editing and editing.course_id==c.id %}selected{% endif %}>{{ c.course_code }} — {{ c.course_name }}</option>{% endfor %}</select><label class="form-label">Name</label><input class="form-control mb-2" name="name" required value="{{ editing.name if editing else '' }}"><label class="form-label">Type</label><select class="form-select mb-2" name="examination_type">{% for t in types %}<option {% if editing and editing.examination_type==t %}selected{% endif %}>{{ t }}</option>{% endfor %}</select><div class="row"><div class="col"><label class="form-label">Duration (minutes)</label><input class="form-control mb-2" type="number" min="1" name="duration_minutes" required value="{{ editing.duration_minutes if editing else 30 }}"></div><div class="col"><label class="form-label">Maximum marks</label><input class="form-control mb-2" type="number" min="1" name="maximum_marks" required value="{{ editing.maximum_marks if editing else 100 }}"></div></div><label class="form-label">Status</label><select class="form-select mb-2" name="status">{% for s in statuses %}<option {% if editing and editing.status==s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select>{% for field,label in [('slot_creation_start','Slot creation starts'),('slot_creation_end','Slot creation ends'),('booking_start','Booking starts'),('booking_end','Booking ends')] %}<label class="form-label">{{ label }}</label><input class="form-control mb-2" type="datetime-local" name="{{ field }}" value="{{ (editing|attr(field)).strftime('%Y-%m-%dT%H:%M') if editing and (editing|attr(field)) else '' }}">{% endfor %}<button class="btn btn-primary mt-2">Save examination</button></form></div><div class="col-lg-7"><div class="card p-3 table-responsive"><table class="table align-middle"><thead><tr><th>Exam</th><th>Course</th><th>Status</th><th></th></tr></thead><tbody>{% for e in examinations %}<tr><td>{{ e.id }} · {{ e.name }}<small class="d-block text-muted">{{ e.examination_type }} · {{ e.duration_minutes }} min</small></td><td>{{ e.course.course_code }}</td><td>{{ e.status }}</td><td><a href="{{ url_for('examinations',edit=e.id) }}">Edit</a><br><a href="{{ url_for('rubrics',exam_id=e.id) }}">Rubrics</a><form method="post" action="{{ url_for('delete_examination',exam_id=e.id) }}"><button class="btn btn-sm btn-link text-danger p-0">Delete</button></form></td></tr>{% else %}<tr><td colspan="4">No examinations yet. Create a course first.</td></tr>{% endfor %}</tbody></table></div></div></div>{% endblock %}
+{% extends 'base.html' %}
+{% block title %}Examinations · Examination Portal{% endblock %}
+{% block content %}
+<div class="page-kicker">Admin workspace</div>
+<h1 class="page-title">Examinations</h1>
+<p class="page-intro">Set the examination details, decide when each step opens, and assign the examiner team.</p>
+<div class="row g-4">
+  <div class="col-xl-5">
+    <form class="card p-3 p-lg-4" method="post">
+      <h2 class="h4 mb-3">{{ 'Edit examination' if editing else 'Create examination' }}</h2>
+      <input type="hidden" name="exam_id" value="{{ editing.id if editing else '' }}">
+      <label class="form-label" for="course_id">Course</label>
+      <select class="form-select mb-3" id="course_id" name="course_id" required>
+        {% for c in courses %}<option value="{{ c.id }}" {% if editing and editing.course_id == c.id %}selected{% endif %}>{{ c.course_code }} — {{ c.course_name }}</option>{% endfor %}
+      </select>
+      <label class="form-label" for="exam_name">Name</label>
+      <input class="form-control mb-3" id="exam_name" name="name" required value="{{ editing.name if editing else '' }}">
+      <div class="row g-3">
+        <div class="col-md-6"><label class="form-label" for="exam_type">Type</label><select class="form-select" id="exam_type" name="examination_type">{% for t in types %}<option {% if editing and editing.examination_type == t %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></div>
+        <div class="col-md-6"><label class="form-label" for="exam_status">Status</label><select class="form-select" id="exam_status" name="status">{% for s in statuses %}<option {% if editing and editing.status == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></div>
+        <div class="col-md-6"><label class="form-label" for="duration">Duration (minutes)</label><input class="form-control" id="duration" type="number" min="1" name="duration_minutes" required value="{{ editing.duration_minutes if editing else 30 }}"></div>
+        <div class="col-md-6"><label class="form-label" for="maximum">Maximum marks</label><input class="form-control" id="maximum" type="number" min="1" name="maximum_marks" required value="{{ editing.maximum_marks if editing else 100 }}"></div>
+      </div>
+      <div class="rule-label mt-4 mb-2">Timeline</div>
+      {% for field,label in [('slot_creation_start','Slot creation opens'),('slot_creation_end','Slot creation closes'),('booking_start','Student booking opens'),('booking_end','Student booking closes')] %}
+        <label class="form-label" for="{{ field }}">{{ label }}</label><input class="form-control mb-3" id="{{ field }}" type="datetime-local" name="{{ field }}" value="{{ (editing|attr(field)).strftime('%Y-%m-%dT%H:%M') if editing and (editing|attr(field)) else '' }}">
+      {% endfor %}
+      <div class="rule-label mt-2 mb-2">Examiner team</div>
+      {% if available_examiners %}
+        <div class="examiner-picker mb-3">{% for p in available_examiners %}<label class="examiner-option"><input type="checkbox" name="examiner_ids" value="{{ p.id }}" {% if editing and p in editing.assigned_examiners %}checked{% endif %}><span><strong>{{ p.user.name }}</strong><small>{{ p.department or p.user.email }}</small></span></label>{% endfor %}</div>
+        <div class="form-text mb-3">Only active, approved examiners can be assigned. They can then create slots during the window above.</div>
+      {% else %}<p class="form-text mb-3">Approve an examiner account before assigning an examiner.</p>{% endif %}
+      <button class="btn btn-primary">{{ 'Save changes' if editing else 'Create examination' }}</button>
+    </form>
+  </div>
+  <div class="col-xl-7">
+    <div class="card p-3 p-lg-4 table-responsive">
+      <div class="d-flex justify-content-between align-items-center mb-2"><h2 class="h4 mb-0">Examination list</h2><span class="count-pill">{{ examinations|length }} total</span></div>
+      <table class="table align-middle"><thead><tr><th>Exam</th><th>Course</th><th>Examiner team</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+      {% for e in examinations %}<tr><td><strong>{{ e.name }}</strong><small class="d-block text-muted">{{ e.examination_type }} · {{ e.duration_minutes }} min · {{ e.maximum_marks }} marks</small></td><td>{{ e.course.course_code }}</td><td>{% for p in e.assigned_examiners %}<span class="d-block">{{ p.user.name }}</span>{% else %}<span class="text-muted">Unassigned</span>{% endfor %}</td><td><span class="status-pill">{{ e.status }}</span></td><td><a href="{{ url_for('examinations', edit=e.id) }}">Edit</a><br><a href="{{ url_for('rubrics', exam_id=e.id) }}">Rubrics</a></td></tr>{% else %}<tr><td colspan="5" class="text-muted py-4">No examinations yet. Create a course first.</td></tr>{% endfor %}
+      </tbody></table>
+    </div>
+  </div>
+</div>
+<style>
+  .rule-label { color:var(--coral); font-size:10px; font-weight:800; letter-spacing:.13em; text-transform:uppercase; }
+  .examiner-picker { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:8px; }
+  .examiner-option { display:flex; align-items:center; gap:10px; padding:11px 12px; border:1px solid var(--line); border-radius:10px; background:#fffefa; cursor:pointer; }
+  .examiner-option input { accent-color:var(--teal); width:16px; height:16px; }
+  .examiner-option strong,.examiner-option small { display:block; }
+  .examiner-option strong { font-size:12px; }
+  .examiner-option small { color:var(--muted); font-size:10px; }
+</style>
+{% endblock %}
