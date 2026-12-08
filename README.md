@@ -1,4 +1,4 @@
-# Examination Management Portal (EMP)
+# Examination Management Portal
 
 Flask and SQLite application for managing courses, examinations, examiner access, examination rubrics, slots, bookings, and results.
 
