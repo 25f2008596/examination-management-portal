@@ -13,6 +13,7 @@ Flask and SQLite application for managing courses, examinations, examiner access
 1. Create and activate a virtual environment: `python -m venv .venv`
 2. Install dependencies: `pip install -r requirements.txt`
 3. Set a private session key before running outside a local demo: `SECRET_KEY=...` (PowerShell: `$env:SECRET_KEY="..."`).
+   The app uses a random local key if `SECRET_KEY` is unset. SQLite is the default; set `DATABASE_URL` to use another supported database.
 4. Create the database and pre-existing Admin account: `python seed_admin.py`. The script prompts for the Admin name, email, and password. It creates SQLite tables programmatically and will not create a duplicate Admin.
 5. Start the app: `python app.py`, then open `http://127.0.0.1:5000`.
 

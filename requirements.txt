@@ -1,2 +1,2 @@
-Flask
-Flask-SQLAlchemy
+Flask>=2.3,<4
+Flask-SQLAlchemy>=3.0,<4

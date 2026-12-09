@@ -19,8 +19,9 @@ def create_app(test_config=None):
     app = Flask(__name__)
     os.makedirs(app.instance_path, exist_ok=True)
     app.config.update(
-        SECRET_KEY=os.environ.get("SECRET_KEY", "dev-only-change-me"),
-        SQLALCHEMY_DATABASE_URI="sqlite:///emp.db",
+        SECRET_KEY=os.environ.get("SECRET_KEY") or os.urandom(32),
+        SQLALCHEMY_DATABASE_URI=os.environ.get(
+            "DATABASE_URL", "sqlite:///emp.db"),
         SQLALCHEMY_TRACK_MODIFICATIONS=False,
         TEMPLATES_AUTO_RELOAD=True,
     )
@@ -72,6 +73,16 @@ def create_app(test_config=None):
             and len(value) <= 150
             and re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]{2,}", value)
         )
+
+    def account_validation_error(name, email, exclude_user_id=None):
+        if not name or len(name) > 120 or not valid_email(email):
+            return "Enter a name (120 characters max) and a valid email address."
+        query = User.query.filter_by(email=email)
+        if exclude_user_id is not None:
+            query = query.filter(User.id != exclude_user_id)
+        if query.first():
+            return "An account with that email already exists."
+        return None
 
     def parse_slot_form():
         slot_date = date.fromisoformat(request.form.get("slot_date", ""))
@@ -187,14 +198,15 @@ def create_app(test_config=None):
             password = request.form.get("password", "")
             role = request.form.get("role", "Student")
             department = request.form.get("department", "").strip()
-            if not name or len(name) > 120 or not valid_email(email):
-                flash("Enter your name and a valid email address.", "danger")
+            validation_error = account_validation_error(name, email)
+            if validation_error:
+                flash(validation_error, "danger")
             elif role not in ("Student", "Examiner"):
                 flash("Choose Student or Examiner registration.", "danger")
+            elif role == "Examiner" and len(department) > 100:
+                flash("Department must be 100 characters or fewer.", "danger")
             elif len(password) < 8 or len(password) > 128:
                 flash("Password must contain between 8 and 128 characters.", "danger")
-            elif User.query.filter_by(email=email).first():
-                flash("An account with that email already exists.", "danger")
             else:
                 user = User(name=name, email=email, role=role, is_active=True)
                 user.set_password(password)
@@ -267,10 +279,10 @@ def create_app(test_config=None):
         editing = None
         edit_id = request.args.get("edit", type=int)
         if edit_id:
-            editing = Course.query.get_or_404(edit_id)
+            editing = db.get_or_404(Course, edit_id)
         if request.method == "POST":
             course_id = request.form.get("course_id", type=int)
-            course = Course.query.get_or_404(course_id) if course_id else Course()
+            course = db.get_or_404(Course, course_id) if course_id else Course()
             code = request.form.get("course_code", "").strip().upper()
             name = request.form.get("course_name", "").strip()
             duplicate = Course.query.filter(Course.course_code == code, Course.id != (course.id or 0)).first()
@@ -291,7 +303,7 @@ def create_app(test_config=None):
     @app.route("/admin/courses/<int:course_id>/delete", methods=["POST"])
     @roles_required("Admin")
     def delete_course(course_id):
-        course = Course.query.get_or_404(course_id)
+        course = db.get_or_404(Course, course_id)
         if course.examinations:
             flash("This course has examinations. Remove or reassign them before deleting the course.", "warning")
         else:
@@ -304,10 +316,10 @@ def create_app(test_config=None):
     @roles_required("Admin")
     def examinations():
         refresh_completion_statuses()
-        editing = Examination.query.get_or_404(request.args.get("edit", type=int)) if request.args.get("edit", type=int) else None
+        editing = db.get_or_404(Examination, request.args.get("edit", type=int)) if request.args.get("edit", type=int) else None
         if request.method == "POST":
             exam_id = request.form.get("exam_id", type=int)
-            exam = Examination.query.get_or_404(exam_id) if exam_id else Examination()
+            exam = db.get_or_404(Examination, exam_id) if exam_id else Examination()
             previous_status = exam.status if exam_id else None
             try:
                 exam.course_id = request.form.get("course_id", type=int)
@@ -402,7 +414,7 @@ def create_app(test_config=None):
     @app.route("/admin/examinations/<int:exam_id>/delete", methods=["POST"])
     @roles_required("Admin")
     def delete_examination(exam_id):
-        exam = Examination.query.get_or_404(exam_id)
+        exam = db.get_or_404(Examination, exam_id)
         if exam.slots or exam.rubrics or exam.status_history:
             flash("This examination has slots or rubrics. Preserve its history and close it instead of deleting it.", "warning")
         else:
@@ -414,8 +426,8 @@ def create_app(test_config=None):
     @app.route("/admin/examinations/<int:exam_id>/rubrics", methods=["GET", "POST"])
     @roles_required("Admin")
     def rubrics(exam_id):
-        exam = Examination.query.get_or_404(exam_id)
-        editing = ExaminationRubric.query.get_or_404(request.args.get("edit", type=int)) if request.args.get("edit", type=int) else None
+        exam = db.get_or_404(Examination, exam_id)
+        editing = db.get_or_404(ExaminationRubric, request.args.get("edit", type=int)) if request.args.get("edit", type=int) else None
         if request.method == "POST":
             criterion = request.form.get("criterion_name", "").strip()
             try:
@@ -429,7 +441,7 @@ def create_app(test_config=None):
                     raise ValueError()
                 rubric_id = request.form.get("rubric_id", type=int)
                 if rubric_id:
-                    rubric = ExaminationRubric.query.get_or_404(rubric_id)
+                    rubric = db.get_or_404(ExaminationRubric, rubric_id)
                     if rubric.examination_id != exam.id:
                         abort(404)
                 else:
@@ -459,7 +471,7 @@ def create_app(test_config=None):
     @app.route("/admin/rubrics/<int:rubric_id>/delete", methods=["POST"])
     @roles_required("Admin")
     def delete_rubric(rubric_id):
-        rubric = ExaminationRubric.query.get_or_404(rubric_id)
+        rubric = db.get_or_404(ExaminationRubric, rubric_id)
         exam_id = rubric.examination_id
         if rubric.scores:
             flash("This criterion has evaluation records and cannot be deleted.", "warning")
@@ -484,17 +496,20 @@ def create_app(test_config=None):
         name = request.form.get("name", "").strip()
         email = request.form.get("email", "").strip().lower()
         password = request.form.get("password", "")
-        if (not name or len(name) > 120 or not valid_email(email)
-                or len(password) < 8 or len(password) > 128):
-            flash("Enter a name, valid email and a password between 8 and 128 characters.", "danger")
-        elif User.query.filter_by(email=email).first():
-            flash("An account with that email already exists.", "danger")
+        department = request.form.get("department", "").strip()
+        validation_error = account_validation_error(name, email)
+        if validation_error:
+            flash(validation_error, "danger")
+        elif len(password) < 8 or len(password) > 128:
+            flash("Password must contain between 8 and 128 characters.", "danger")
+        elif len(department) > 100:
+            flash("Department must be 100 characters or fewer.", "danger")
         else:
             user = User(name=name, email=email, role="Examiner", is_active=True)
             user.set_password(password)
             db.session.add(user)
             db.session.add(ExaminerProfile(user=user,
-                department=request.form.get("department", "").strip() or None,
+                department=department or None,
                 status="Pending"))
             db.session.commit()
             flash("Examiner added. Approve the account to grant dashboard access.", "success")
@@ -503,7 +518,7 @@ def create_app(test_config=None):
     @app.route("/admin/examiners/<int:profile_id>/<action>", methods=["POST"])
     @roles_required("Admin")
     def examiner_action(profile_id, action):
-        profile = ExaminerProfile.query.get_or_404(profile_id)
+        profile = db.get_or_404(ExaminerProfile, profile_id)
         if action not in ("approve", "deactivate", "activate"):
             abort(404)
         if action == "approve":
@@ -534,8 +549,8 @@ def create_app(test_config=None):
     @roles_required("Admin")
     def reschedule_booking(booking_id):
         refresh_completion_statuses()
-        booking = Booking.query.get_or_404(booking_id)
-        slot = ExaminationSlot.query.get_or_404(request.form.get("slot_id", type=int))
+        booking = db.get_or_404(Booking, booking_id)
+        slot = db.get_or_404(ExaminationSlot, request.form.get("slot_id", type=int))
         old_slot = booking.slot
         if booking.status != "Booked":
             flash("Only an active booking can be rescheduled; completed and cancelled history is preserved.", "warning")
@@ -573,8 +588,8 @@ def create_app(test_config=None):
     @app.route("/admin/slots/<int:slot_id>/examiner", methods=["POST"])
     @roles_required("Admin")
     def change_slot_examiner(slot_id):
-        slot = ExaminationSlot.query.get_or_404(slot_id)
-        profile = ExaminerProfile.query.get_or_404(request.form.get("examiner_id", type=int))
+        slot = db.get_or_404(ExaminationSlot, slot_id)
+        profile = db.get_or_404(ExaminerProfile, request.form.get("examiner_id", type=int))
         if profile.status != "Approved" or not profile.user.is_active:
             flash("Only an approved examiner can be assigned.", "danger")
         else:
@@ -622,11 +637,10 @@ def create_app(test_config=None):
         if request.method == "POST":
             name = request.form.get("name", "").strip()
             email = request.form.get("email", "").strip().lower()
-            duplicate = User.query.filter(
-                User.email == email, User.id != g.user.id
-            ).first()
-            if not name or len(name) > 120 or not valid_email(email) or duplicate:
-                flash("Enter a name and a valid email that is not already in use.", "danger")
+            validation_error = account_validation_error(
+                name, email, exclude_user_id=g.user.id)
+            if validation_error:
+                flash(validation_error, "danger")
             else:
                 g.user.name = name
                 g.user.email = email
@@ -702,7 +716,7 @@ def create_app(test_config=None):
     @roles_required("Examiner")
     def edit_examiner_slot(slot_id):
         profile = g.user.examiner_profile
-        slot = ExaminationSlot.query.get_or_404(slot_id)
+        slot = db.get_or_404(ExaminationSlot, slot_id)
         if slot.examiner_id != profile.id:
             abort(403)
         if not slot_can_be_changed(slot):
@@ -742,7 +756,7 @@ def create_app(test_config=None):
     @app.route("/examiner/slots/<int:slot_id>/delete", methods=["POST"])
     @roles_required("Examiner")
     def delete_examiner_slot(slot_id):
-        slot = ExaminationSlot.query.get_or_404(slot_id)
+        slot = db.get_or_404(ExaminationSlot, slot_id)
         if slot.examiner_id != g.user.examiner_profile.id:
             abort(403)
         if not slot_can_be_changed(slot) or slot.bookings:
@@ -757,7 +771,7 @@ def create_app(test_config=None):
     @roles_required("Examiner")
     def examiner_slot_students(slot_id):
         refresh_completion_statuses()
-        slot = ExaminationSlot.query.get_or_404(slot_id)
+        slot = db.get_or_404(ExaminationSlot, slot_id)
         if slot.examiner_id != g.user.examiner_profile.id:
             abort(403)
         bookings = Booking.query.filter_by(slot_id=slot.id).order_by(
@@ -770,7 +784,7 @@ def create_app(test_config=None):
     def evaluate_booking(booking_id):
         refresh_completion_statuses()
         profile = g.user.examiner_profile
-        booking = Booking.query.get_or_404(booking_id)
+        booking = db.get_or_404(Booking, booking_id)
         if booking.slot.examiner_id != profile.id:
             abort(403)
         if booking.status not in ("Booked", "Completed"):
@@ -912,11 +926,10 @@ def create_app(test_config=None):
         if request.method == "POST":
             name = request.form.get("name", "").strip()
             email = request.form.get("email", "").strip().lower()
-            duplicate = User.query.filter(
-                User.email == email, User.id != g.user.id
-            ).first()
-            if not name or len(name) > 120 or not valid_email(email) or duplicate:
-                flash("Enter a name and a valid email address that is not already in use.", "danger")
+            validation_error = account_validation_error(
+                name, email, exclude_user_id=g.user.id)
+            if validation_error:
+                flash(validation_error, "danger")
             else:
                 g.user.name, g.user.email = name, email
                 db.session.commit()
@@ -979,7 +992,7 @@ def create_app(test_config=None):
     @roles_required("Student")
     def student_examination_detail(exam_id):
         refresh_completion_statuses()
-        exam = Examination.query.get_or_404(exam_id)
+        exam = db.get_or_404(Examination, exam_id)
         if exam.course.status != "Active" or exam.status == "Draft":
             abort(404)
         now = datetime.now()
@@ -1006,7 +1019,7 @@ def create_app(test_config=None):
     @app.route("/student/slots/<int:slot_id>/book", methods=["POST"])
     @roles_required("Student")
     def book_exam_slot(slot_id):
-        slot = ExaminationSlot.query.get_or_404(slot_id)
+        slot = db.get_or_404(ExaminationSlot, slot_id)
         try:
             # Obtain SQLite's writer lock before checking duplicates and capacity.
             db.session.execute(
@@ -1014,7 +1027,7 @@ def create_app(test_config=None):
                 .where(ExaminationSlot.id == slot.id)
                 .values(status=ExaminationSlot.status)
             )
-            slot = ExaminationSlot.query.get_or_404(slot_id)
+            slot = db.get_or_404(ExaminationSlot, slot_id)
             exam = slot.examination
             if not student_booking_is_open(exam):
                 flash("Student booking is not open for this examination.", "warning")
