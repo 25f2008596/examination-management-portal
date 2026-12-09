@@ -26,7 +26,8 @@ SQLite data is stored under `instance/emp.db`. Admin registration is disabled; S
 - **Admin dashboard and examination management:** implemented: summary counts, course and examination management, examination timelines and statuses, rubric criteria creation/editing, Examiner add/approval/deactivation, searchable records, slot listing, booking rescheduling, and Examiner reassignment.
 - **Examiner dashboard and slot management:** implemented: profile updates, Admin assignment of examiners to examinations, assigned-exam dashboard, slot creation during the configured window, slot updates/removal before booking, booked-student lists, rubric-based evaluation, published marks and remarks, and examiner ownership checks.
 - **Student dashboard and booking system:** implemented: student profile updates, searchable and filterable examinations, available slot details, booking and cancellation within deadlines, schedule and booking history, published marks and feedback, and server-side duplicate, capacity, booking-window, and past-slot checks.
-- **Next:** Review end-to-end workflows and prepare the final project milestone.
+- **Examination booking history and evaluation tracking:** implemented: append-only booking and reschedule history, prior evaluation snapshots, time-based slot/booking/examination completion tracking, status transition history, student-only personal history, examiner ownership checks, Admin-wide records with marks and remarks, and safe Admin rescheduling/reassignment.
+- **Next:** Review the remaining project brief items and prepare final delivery.
 
 ## Notes
 

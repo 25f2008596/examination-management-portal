@@ -1,3 +1,4 @@
+import json
 import os
 from datetime import date, datetime, time
 from functools import wraps
@@ -6,7 +7,8 @@ from flask import (Flask, abort, flash, g, redirect, render_template, request,
                    session, url_for)
 from sqlalchemy import func, update
 from sqlalchemy.exc import IntegrityError, OperationalError
-from models import (Assessment, Booking, Course, Examination,
+from models import (Assessment, AssessmentRevision, Booking, BookingHistory, Course,
+                    Examination, ExaminationStatusHistory,
                     ExaminationRubric, ExaminationSlot, ExaminerProfile,
                     RubricScore, User, db)
 
@@ -94,6 +96,57 @@ def create_app(test_config=None):
 
     def examiner_can_manage_exam(profile, exam):
         return profile.status == "Approved" and exam in profile.assigned_examinations
+
+    def record_exam_status(exam, new_status, details=None, changed_by=None):
+        previous_status = exam.status
+        if previous_status == new_status:
+            return False
+        exam.status = new_status
+        db.session.add(ExaminationStatusHistory(
+            examination=exam,
+            previous_status=previous_status,
+            new_status=new_status,
+            changed_by=changed_by,
+            details=details,
+        ))
+        return True
+
+    def refresh_completion_statuses(now=None):
+        """Persist time-based closure/completion while preserving cancelled records."""
+        now = now or datetime.now()
+        changed = False
+        for exam in Examination.query.all():
+            if (exam.status == "Booking Open" and exam.booking_end
+                    and now > exam.booking_end):
+                changed = record_exam_status(
+                    exam, "Closed", "Booking period ended.") or changed
+
+            active_slots = [slot for slot in exam.slots if slot.status != "Cancelled"]
+            for slot in active_slots:
+                ends_at = datetime.combine(slot.slot_date, slot.end_time)
+                if now >= ends_at and slot.status != "Completed":
+                    slot.status = "Completed"
+                    changed = True
+                if now >= ends_at:
+                    for booking in slot.bookings:
+                        if booking.status == "Booked":
+                            booking.status = "Completed"
+                            db.session.add(BookingHistory(
+                                booking=booking,
+                                action="Completed",
+                                slot=slot,
+                                details="Examination slot finished.",
+                            ))
+                            changed = True
+
+            if (active_slots and exam.status in ("Booking Open", "Closed")
+                    and all(slot.status == "Completed" for slot in active_slots)):
+                changed = record_exam_status(
+                    exam, "Completed", "All active examination slots finished."
+                ) or changed
+
+        if changed:
+            db.session.commit()
 
     @app.route("/")
     def home():
@@ -225,10 +278,12 @@ def create_app(test_config=None):
     @app.route("/admin/examinations", methods=["GET", "POST"])
     @roles_required("Admin")
     def examinations():
+        refresh_completion_statuses()
         editing = Examination.query.get_or_404(request.args.get("edit", type=int)) if request.args.get("edit", type=int) else None
         if request.method == "POST":
             exam_id = request.form.get("exam_id", type=int)
             exam = Examination.query.get_or_404(exam_id) if exam_id else Examination()
+            previous_status = exam.status if exam_id else None
             try:
                 exam.course_id = request.form.get("course_id", type=int)
                 exam.name = request.form.get("name", "").strip()
@@ -236,6 +291,8 @@ def create_app(test_config=None):
                 exam.duration_minutes = request.form.get("duration_minutes", type=int)
                 exam.maximum_marks = request.form.get("maximum_marks", type=int)
                 exam.status = request.form.get("status", "Draft")
+                if exam.status not in ["Draft", "Slot Creation", "Booking Open", "Closed", "Completed"]:
+                    raise ValueError("Choose a valid examination status.")
                 exam.slot_creation_start = parse_datetime(request.form.get("slot_creation_start"))
                 exam.slot_creation_end = parse_datetime(request.form.get("slot_creation_end"))
                 exam.booking_start = parse_datetime(request.form.get("booking_start"))
@@ -258,6 +315,14 @@ def create_app(test_config=None):
                     raise ValueError("Only active, approved examiners can be assigned.")
                 exam.assigned_examiners = assigned
                 db.session.add(exam)
+                if previous_status != exam.status:
+                    db.session.add(ExaminationStatusHistory(
+                        examination=exam,
+                        previous_status=previous_status,
+                        new_status=exam.status,
+                        changed_by=g.user,
+                        details="Status updated by Admin.",
+                    ))
                 db.session.commit()
                 flash("Examination saved.", "success")
                 return redirect(url_for("examinations"))
@@ -280,7 +345,7 @@ def create_app(test_config=None):
     @roles_required("Admin")
     def delete_examination(exam_id):
         exam = Examination.query.get_or_404(exam_id)
-        if exam.slots or exam.rubrics:
+        if exam.slots or exam.rubrics or exam.status_history:
             flash("This examination has slots or rubrics. Preserve its history and close it instead of deleting it.", "warning")
         else:
             db.session.delete(exam)
@@ -391,6 +456,7 @@ def create_app(test_config=None):
     @app.route("/admin/records")
     @roles_required("Admin")
     def records():
+        refresh_completion_statuses()
         search = request.args.get("q", "").strip()
         students = User.query.filter_by(role="Student")
         exams = Examination.query
@@ -404,12 +470,39 @@ def create_app(test_config=None):
     @app.route("/admin/bookings/<int:booking_id>/reschedule", methods=["POST"])
     @roles_required("Admin")
     def reschedule_booking(booking_id):
+        refresh_completion_statuses()
         booking = Booking.query.get_or_404(booking_id)
         slot = ExaminationSlot.query.get_or_404(request.form.get("slot_id", type=int))
-        if slot.examination_id != booking.slot.examination_id or slot.status in ("Cancelled", "Completed") or slot.available_seats <= 0:
+        old_slot = booking.slot
+        if booking.status != "Booked":
+            flash("Only an active booking can be rescheduled; completed and cancelled history is preserved.", "warning")
+        elif slot.id == old_slot.id:
+            flash("This student is already assigned to that slot.", "info")
+        elif (slot.examination_id != old_slot.examination_id
+              or slot.status in ("Cancelled", "Completed")
+              or datetime.combine(slot.slot_date, slot.start_time) <= datetime.now()
+              or slot.available_seats <= 0):
             flash("Choose an available slot for the same examination.", "danger")
         else:
             booking.slot_id = slot.id
+            db.session.flush()
+            db.session.add(BookingHistory(
+                booking=booking,
+                action="Rescheduled",
+                slot=slot,
+                previous_slot=old_slot,
+                details="Admin rescheduled the examination booking.",
+            ))
+            old_remaining = db.session.query(func.count(Booking.id)).filter(
+                Booking.slot_id == old_slot.id, Booking.status == "Booked"
+            ).scalar()
+            new_count = db.session.query(func.count(Booking.id)).filter(
+                Booking.slot_id == slot.id, Booking.status == "Booked"
+            ).scalar()
+            if old_slot.status == "Full" and old_remaining < old_slot.capacity:
+                old_slot.status = "Available"
+            if new_count >= slot.capacity:
+                slot.status = "Full"
             db.session.commit()
             flash("Booking rescheduled.", "success")
         return redirect(url_for("records"))
@@ -419,7 +512,7 @@ def create_app(test_config=None):
     def change_slot_examiner(slot_id):
         slot = ExaminationSlot.query.get_or_404(slot_id)
         profile = ExaminerProfile.query.get_or_404(request.form.get("examiner_id", type=int))
-        if profile.status != "Approved":
+        if profile.status != "Approved" or not profile.user.is_active:
             flash("Only an approved examiner can be assigned.", "danger")
         else:
             if slot.examination not in profile.assigned_examinations:
@@ -432,6 +525,7 @@ def create_app(test_config=None):
     @app.route("/examiner")
     @roles_required("Examiner")
     def examiner_dashboard():
+        refresh_completion_statuses()
         profile = g.user.examiner_profile
         assigned_exams = sorted(profile.assigned_examinations, key=lambda exam: exam.name.casefold())
         slots = ExaminationSlot.query.filter_by(examiner_id=profile.id).order_by(
@@ -611,6 +705,7 @@ def create_app(test_config=None):
     @app.route("/examiner/slots/<int:slot_id>/students")
     @roles_required("Examiner")
     def examiner_slot_students(slot_id):
+        refresh_completion_statuses()
         slot = ExaminationSlot.query.get_or_404(slot_id)
         if slot.examiner_id != g.user.examiner_profile.id:
             abort(403)
@@ -622,6 +717,7 @@ def create_app(test_config=None):
     @app.route("/examiner/bookings/<int:booking_id>/evaluate", methods=["GET", "POST"])
     @roles_required("Examiner")
     def evaluate_booking(booking_id):
+        refresh_completion_statuses()
         profile = g.user.examiner_profile
         booking = Booking.query.get_or_404(booking_id)
         if booking.slot.examiner_id != profile.id:
@@ -636,8 +732,6 @@ def create_app(test_config=None):
             flash("Ask the Admin to add evaluation rubrics before submitting marks.", "warning")
             return redirect(url_for("examiner_slot_students", slot_id=booking.slot_id))
         assessment = Assessment.query.filter_by(booking_id=booking.id).first()
-        if assessment and assessment.examiner_id != profile.id:
-            abort(403)
         if request.method == "POST":
             try:
                 submitted_scores = {}
@@ -659,6 +753,20 @@ def create_app(test_config=None):
                     for rubric in rubrics_for_exam
                 ) / total_weight
                 total_marks = round(weighted_ratio * exam.maximum_marks, 2)
+                if assessment and assessment.status == "Published":
+                    previous_scores = [
+                        {"criterion": score.rubric.criterion_name,
+                         "marks_awarded": score.marks_awarded}
+                        for score in assessment.rubric_scores
+                    ]
+                    db.session.add(AssessmentRevision(
+                        assessment=assessment,
+                        examiner_id=assessment.examiner_id,
+                        total_marks=assessment.total_marks,
+                        remarks=assessment.remarks,
+                        rubric_scores=json.dumps(previous_scores),
+                        evaluated_at=assessment.evaluated_at,
+                    ))
                 if assessment is None:
                     assessment = Assessment(
                         booking=booking,
@@ -671,6 +779,7 @@ def create_app(test_config=None):
                 assessment.remarks = remarks
                 assessment.status = "Published"
                 assessment.evaluated_at = datetime.now()
+                assessment.examiner_id = profile.id
                 existing_scores = {score.rubric_id: score for score in assessment.rubric_scores}
                 for rubric in rubrics_for_exam:
                     score = existing_scores.get(rubric.id)
@@ -678,6 +787,14 @@ def create_app(test_config=None):
                         score = RubricScore(assessment=assessment, rubric=rubric)
                         db.session.add(score)
                     score.marks_awarded = submitted_scores[rubric.id]
+                if booking.status == "Booked":
+                    booking.status = "Completed"
+                    db.session.add(BookingHistory(
+                        booking=booking,
+                        action="Completed",
+                        slot=booking.slot,
+                        details="Evaluation submitted by assigned Examiner.",
+                    ))
                 db.session.commit()
                 flash("Evaluation submitted and result published.", "success")
                 return redirect(url_for("examiner_slot_students", slot_id=booking.slot_id))
@@ -699,6 +816,7 @@ def create_app(test_config=None):
     @app.route("/student")
     @roles_required("Student")
     def student_dashboard():
+        refresh_completion_statuses()
         now, today = datetime.now(), date.today()
         bookings = Booking.query.join(ExaminationSlot).filter(
             Booking.student_id == g.user.id
@@ -723,6 +841,17 @@ def create_app(test_config=None):
             bookings=bookings, counts=counts, now=now, today=today,
         )
 
+    @app.route("/student/history")
+    @roles_required("Student")
+    def student_history():
+        refresh_completion_statuses()
+        bookings = Booking.query.join(ExaminationSlot).filter(
+            Booking.student_id == g.user.id
+        ).order_by(ExaminationSlot.slot_date.desc(),
+                   ExaminationSlot.start_time.desc(),
+                   Booking.booking_date.desc()).all()
+        return render_template("student_history.html", bookings=bookings)
+
     @app.route("/student/profile", methods=["GET", "POST"])
     @roles_required("Student")
     def student_profile():
@@ -744,6 +873,7 @@ def create_app(test_config=None):
     @app.route("/student/examinations")
     @roles_required("Student")
     def student_examinations():
+        refresh_completion_statuses()
         now = datetime.now()
         query = Examination.query.join(Course).filter(
             Course.status == "Active",
@@ -794,6 +924,7 @@ def create_app(test_config=None):
     @app.route("/student/examinations/<int:exam_id>")
     @roles_required("Student")
     def student_examination_detail(exam_id):
+        refresh_completion_statuses()
         exam = Examination.query.get_or_404(exam_id)
         if exam.course.status != "Active" or exam.status == "Draft":
             abort(404)
@@ -856,12 +987,19 @@ def create_app(test_config=None):
                     else:
                         if slot.status == "Full":
                             slot.status = "Available"
-                        db.session.add(Booking(
+                        booking = Booking(
                             student_id=g.user.id,
                             slot_id=slot.id,
                             status="Booked",
-                        ))
+                        )
+                        db.session.add(booking)
                         db.session.flush()
+                        db.session.add(BookingHistory(
+                            booking=booking,
+                            action="Booked",
+                            slot=slot,
+                            details="Student booked an examination slot.",
+                        ))
                         if booked_count + 1 >= slot.capacity:
                             slot.status = "Full"
                         db.session.commit()
@@ -876,6 +1014,7 @@ def create_app(test_config=None):
     @app.route("/student/bookings/<int:booking_id>/cancel", methods=["POST"])
     @roles_required("Student")
     def cancel_student_booking(booking_id):
+        refresh_completion_statuses()
         booking = Booking.query.filter_by(
             id=booking_id, student_id=g.user.id
         ).first_or_404()
@@ -894,6 +1033,12 @@ def create_app(test_config=None):
             else:
                 booking.status = "Cancelled"
                 db.session.flush()
+                db.session.add(BookingHistory(
+                    booking=booking,
+                    action="Cancelled",
+                    slot=slot,
+                    details="Student cancelled before the booking deadline.",
+                ))
                 remaining = db.session.query(func.count(Booking.id)).filter(
                     Booking.slot_id == slot.id,
                     Booking.status == "Booked",

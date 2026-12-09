@@ -142,6 +142,7 @@
           <a class="nav-item-link" href="{{ url_for('examiner_profile') }}">My profile</a>
         {% elif g.user.role == 'Student' %}
           <a class="nav-item-link" href="{{ url_for('student_examinations') }}">Examinations</a>
+          <a class="nav-item-link" href="{{ url_for('student_history') }}">My history</a>
           <a class="nav-item-link" href="{{ url_for('student_profile') }}">My profile</a>
         {% endif %}
       </div>

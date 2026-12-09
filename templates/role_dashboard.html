@@ -6,7 +6,7 @@
   <div><h1 class="page-title">{{ title }}</h1><p class="page-intro mb-0">Welcome back, {{ g.user.name.split()[0] }}. Here’s the latest on your examination activity.</p></div>
   <div class="text-muted small">Your account · <strong>{{ g.user.email }}</strong></div>
 </div>
-{% if g.user.role == 'Student' %}<div class="d-flex flex-wrap gap-2 mb-4"><a class="btn btn-primary" href="{{ url_for('student_examinations') }}">Browse examinations</a><a class="btn btn-outline-primary" href="{{ url_for('student_profile') }}">Update profile</a></div>{% endif %}
+{% if g.user.role == 'Student' %}<div class="d-flex flex-wrap gap-2 mb-4"><a class="btn btn-primary" href="{{ url_for('student_examinations') }}">Browse examinations</a><a class="btn btn-outline-primary" href="{{ url_for('student_history') }}">Full examination history</a><a class="btn btn-outline-primary" href="{{ url_for('student_profile') }}">Update profile</a></div>{% endif %}
 
 <section aria-label="Summary" class="row g-3 mb-4">
   {% for label, count in counts.items() %}

@@ -131,6 +131,34 @@ class Examination(db.Model):
         secondary=examination_assignments,
         back_populates="assigned_examinations",
     )
+    status_history = db.relationship(
+        "ExaminationStatusHistory",
+        back_populates="examination",
+        cascade="all, delete-orphan",
+        order_by="ExaminationStatusHistory.changed_at",
+    )
+
+
+class ExaminationStatusHistory(db.Model):
+    """Audit trail for Admin and automatic examination status transitions."""
+
+    __tablename__ = "examination_status_history"
+
+    id = db.Column(db.Integer, primary_key=True)
+    examination_id = db.Column(
+        db.Integer,
+        db.ForeignKey("examinations.id"),
+        nullable=False,
+        index=True,
+    )
+    previous_status = db.Column(db.String(30))
+    new_status = db.Column(db.String(30), nullable=False)
+    changed_by_id = db.Column(db.Integer, db.ForeignKey("users.id"))
+    changed_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    details = db.Column(db.String(300))
+
+    examination = db.relationship("Examination", back_populates="status_history")
+    changed_by = db.relationship("User")
 
 
 class ExaminationRubric(db.Model):
@@ -293,10 +321,41 @@ class Booking(db.Model):
         back_populates="bookings"
     )
     assessment = db.relationship(
-    "Assessment",
-    back_populates="booking",
-    uselist=False
-)
+        "Assessment",
+        back_populates="booking",
+        uselist=False,
+    )
+    history_entries = db.relationship(
+        "BookingHistory",
+        back_populates="booking",
+        cascade="all, delete-orphan",
+        order_by="BookingHistory.event_at",
+    )
+
+
+class BookingHistory(db.Model):
+    """Append-only record of booking lifecycle and rescheduling events."""
+
+    __tablename__ = "booking_history"
+
+    id = db.Column(db.Integer, primary_key=True)
+    booking_id = db.Column(
+        db.Integer,
+        db.ForeignKey("bookings.id"),
+        nullable=False,
+        index=True,
+    )
+    action = db.Column(db.String(20), nullable=False)
+    slot_id = db.Column(db.Integer, db.ForeignKey("examination_slots.id"))
+    previous_slot_id = db.Column(db.Integer, db.ForeignKey("examination_slots.id"))
+    event_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    details = db.Column(db.String(300))
+
+    booking = db.relationship("Booking", back_populates="history_entries")
+    slot = db.relationship("ExaminationSlot", foreign_keys=[slot_id])
+    previous_slot = db.relationship("ExaminationSlot", foreign_keys=[previous_slot_id])
+
+
 class Assessment(db.Model):
     __tablename__ = "assessments"
 
@@ -335,6 +394,35 @@ class Assessment(db.Model):
         back_populates="assessment",
         cascade="all, delete-orphan"
     )
+    revisions = db.relationship(
+        "AssessmentRevision",
+        back_populates="assessment",
+        cascade="all, delete-orphan",
+        order_by="AssessmentRevision.recorded_at",
+    )
+
+
+class AssessmentRevision(db.Model):
+    """Snapshot of a published evaluation before it is edited."""
+
+    __tablename__ = "assessment_revisions"
+
+    id = db.Column(db.Integer, primary_key=True)
+    assessment_id = db.Column(
+        db.Integer,
+        db.ForeignKey("assessments.id"),
+        nullable=False,
+        index=True,
+    )
+    examiner_id = db.Column(db.Integer, db.ForeignKey("examiner_profiles.id"))
+    total_marks = db.Column(db.Float, nullable=False)
+    remarks = db.Column(db.Text)
+    rubric_scores = db.Column(db.Text, nullable=False, default="[]")
+    evaluated_at = db.Column(db.DateTime)
+    recorded_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+    assessment = db.relationship("Assessment", back_populates="revisions")
+    examiner = db.relationship("ExaminerProfile")
 
 
 class RubricScore(db.Model):
