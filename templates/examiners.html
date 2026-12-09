@@ -1,1 +1,27 @@
-{% extends 'base.html' %}{% block content %}<h1 class="h2">Examiner accounts</h1><div class="card p-3 mb-3"><h2 class="h5">Add examiner</h2><form method="post" action="{{ url_for('add_examiner') }}" class="row g-2"><div class="col-md-3"><input class="form-control" name="name" placeholder="Full name" required maxlength="120"></div><div class="col-md-3"><input class="form-control" name="email" type="email" placeholder="Email" required maxlength="150"></div><div class="col-md-2"><input class="form-control" name="department" placeholder="Department" maxlength="100"></div><div class="col-md-2"><input class="form-control" name="password" type="password" placeholder="Temporary password" required minlength="8"></div><div class="col-md-2"><button class="btn btn-primary w-100">Add examiner</button></div></form><small class="text-muted">New accounts stay pending until approved.</small></div><form class="input-group mb-3"><input class="form-control" name="q" value="{{ request.args.get('q','') }}" placeholder="Search by name, email or ID"><button class="btn btn-outline-primary">Search</button></form><div class="card p-3 table-responsive"><table class="table align-middle"><thead><tr><th>ID</th><th>Examiner</th><th>Department</th><th>Status</th><th>Action</th></tr></thead><tbody>{% for p in examiners %}<tr><td>{{ p.id }}</td><td>{{ p.user.name }}<small class="d-block text-muted">{{ p.user.email }}</small></td><td>{{ p.department or '—' }}</td><td>{{ p.status }}{% if not p.user.is_active %} · inactive{% endif %}</td><td>{% if p.status=='Pending' %}<form method="post" action="{{ url_for('examiner_action',profile_id=p.id,action='approve') }}"><button class="btn btn-sm btn-success">Approve</button></form>{% elif p.status=='Approved' %}<form method="post" action="{{ url_for('examiner_action',profile_id=p.id,action='deactivate') }}"><button class="btn btn-sm btn-outline-danger">Deactivate</button></form>{% else %}<form method="post" action="{{ url_for('examiner_action',profile_id=p.id,action='activate') }}"><button class="btn btn-sm btn-outline-success">Reactivate</button></form>{% endif %}</td></tr>{% else %}<tr><td colspan="5">No examiner accounts found.</td></tr>{% endfor %}</tbody></table></div>{% endblock %}
+{% extends 'base.html' %}
+{% block title %}Examiners · Examination Portal{% endblock %}
+{% block content %}
+<div class="page-kicker">Admin workspace</div>
+<h1 class="page-title">Examiner accounts</h1>
+<p class="page-intro">Review access requests and manage the examiners who support your examinations.</p>
+
+<section class="card p-3 p-lg-4 mb-4" aria-labelledby="add-examiner-heading">
+  <h2 class="h4 mb-3" id="add-examiner-heading">Add an examiner</h2>
+  <form method="post" action="{{ url_for('add_examiner') }}" class="row g-3 align-items-end">
+    <div class="col-sm-6 col-lg-3"><label class="form-label" for="name">Full name</label><input class="form-control" id="name" name="name" required maxlength="120" autocomplete="name"></div>
+    <div class="col-sm-6 col-lg-3"><label class="form-label" for="email">Email</label><input class="form-control" id="email" name="email" type="email" required maxlength="150" autocomplete="email"></div>
+    <div class="col-sm-6 col-lg-2"><label class="form-label" for="department">Department</label><input class="form-control" id="department" name="department" maxlength="100"></div>
+    <div class="col-sm-6 col-lg-2"><label class="form-label" for="password">Temporary password</label><input class="form-control" id="password" name="password" type="password" required minlength="8" autocomplete="new-password"></div>
+    <div class="col-sm-6 col-lg-2"><button class="btn btn-primary w-100">Add examiner</button></div>
+  </form>
+  <p class="form-text mb-0 mt-3">New examiner accounts stay pending until an Admin approves them.</p>
+</section>
+
+<form class="input-group mb-3" method="get" role="search"><input class="form-control" name="q" value="{{ request.args.get('q','') }}" aria-label="Search examiners" placeholder="Search by name, email, or ID"><button class="btn btn-outline-primary">Search</button></form>
+<section class="card p-3 p-lg-4" aria-labelledby="examiner-list-heading">
+  <div class="d-flex justify-content-between align-items-center gap-2 mb-2"><h2 class="h4 mb-0" id="examiner-list-heading">Examiner list</h2><span class="count-pill">{{ examiners|length }} found</span></div>
+  <div class="table-responsive"><table class="table align-middle"><thead><tr><th>ID</th><th>Examiner</th><th>Department</th><th>Status</th><th>Action</th></tr></thead><tbody>
+  {% for profile in examiners %}<tr><td>{{ profile.id }}</td><td class="fw-semibold">{{ profile.user.name }}<small class="d-block text-muted">{{ profile.user.email }}</small></td><td>{{ profile.department or '—' }}</td><td><span class="status-pill status-{{ profile.status|lower }}">{{ profile.status }}</span>{% if not profile.user.is_active %}<small class="d-block text-muted">Account inactive</small>{% endif %}</td><td>{% if profile.status=='Pending' %}<form method="post" action="{{ url_for('examiner_action',profile_id=profile.id,action='approve') }}"><button class="btn btn-sm btn-success">Approve</button></form>{% elif profile.status=='Approved' %}<form method="post" action="{{ url_for('examiner_action',profile_id=profile.id,action='deactivate') }}"><button class="btn btn-sm btn-outline-danger">Deactivate</button></form>{% else %}<form method="post" action="{{ url_for('examiner_action',profile_id=profile.id,action='activate') }}"><button class="btn btn-sm btn-outline-success">Reactivate</button></form>{% endif %}</td></tr>{% else %}<tr><td colspan="5" class="text-muted py-4">No examiner accounts found.</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% endblock %}
