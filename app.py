@@ -1,5 +1,7 @@
 import json
+import math
 import os
+import re
 from datetime import date, datetime, time
 from functools import wraps
 
@@ -63,6 +65,27 @@ def create_app(test_config=None):
             return datetime.fromisoformat(value)
         except ValueError:
             raise ValueError("Enter a valid date and time.")
+
+    def valid_email(value):
+        return bool(
+            value
+            and len(value) <= 150
+            and re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]{2,}", value)
+        )
+
+    def parse_slot_form():
+        slot_date = date.fromisoformat(request.form.get("slot_date", ""))
+        start_time = time.fromisoformat(request.form.get("start_time", ""))
+        end_time = time.fromisoformat(request.form.get("end_time", ""))
+        capacity = request.form.get("capacity", type=int)
+        starts_at = datetime.combine(slot_date, start_time)
+        if starts_at <= datetime.now():
+            raise ValueError("Choose a slot that starts in the future.")
+        if end_time <= start_time:
+            raise ValueError("The slot end time must be later than its start time.")
+        if not capacity or capacity < 1:
+            raise ValueError("Capacity must be at least one student.")
+        return slot_date, start_time, end_time, capacity
 
     def slot_creation_is_open(exam, now=None):
         now = now or datetime.now()
@@ -164,12 +187,12 @@ def create_app(test_config=None):
             password = request.form.get("password", "")
             role = request.form.get("role", "Student")
             department = request.form.get("department", "").strip()
-            if not name or "@" not in email:
+            if not name or len(name) > 120 or not valid_email(email):
                 flash("Enter your name and a valid email address.", "danger")
             elif role not in ("Student", "Examiner"):
                 flash("Choose Student or Examiner registration.", "danger")
-            elif len(password) < 8:
-                flash("Password must contain at least 8 characters.", "danger")
+            elif len(password) < 8 or len(password) > 128:
+                flash("Password must contain between 8 and 128 characters.", "danger")
             elif User.query.filter_by(email=email).first():
                 flash("An account with that email already exists.", "danger")
             else:
@@ -251,12 +274,14 @@ def create_app(test_config=None):
             code = request.form.get("course_code", "").strip().upper()
             name = request.form.get("course_name", "").strip()
             duplicate = Course.query.filter(Course.course_code == code, Course.id != (course.id or 0)).first()
-            if not code or not name or duplicate:
-                flash("Course code and name are required; course codes must be unique.", "danger")
+            status = request.form.get("status", "Active")
+            if (not code or len(code) > 30 or not name or len(name) > 150
+                    or status not in ("Active", "Inactive") or duplicate):
+                flash("Enter a course code (30 characters max), a course name (150 characters max), and a valid status. Course codes must be unique.", "danger")
             else:
                 course.course_code, course.course_name = code, name
                 course.description = request.form.get("description", "").strip()
-                course.status = request.form.get("status", "Active")
+                course.status = status
                 db.session.add(course)
                 db.session.commit()
                 flash("Course saved.", "success")
@@ -297,11 +322,35 @@ def create_app(test_config=None):
                 exam.slot_creation_end = parse_datetime(request.form.get("slot_creation_end"))
                 exam.booking_start = parse_datetime(request.form.get("booking_start"))
                 exam.booking_end = parse_datetime(request.form.get("booking_end"))
-                if not exam.course_id or not exam.name or exam.duration_minutes <= 0 or exam.maximum_marks <= 0:
+                course = db.session.get(Course, exam.course_id) if exam.course_id else None
+                if (not course or not exam.name or len(exam.name) > 150
+                        or not exam.duration_minutes or exam.duration_minutes <= 0
+                        or not exam.maximum_marks or exam.maximum_marks <= 0):
                     raise ValueError("Course, name, positive duration and positive maximum marks are required.")
+                if exam.examination_type not in ("Viva", "Practical", "Project Demo", "Assessment"):
+                    raise ValueError("Choose a valid examination type.")
                 for start, end, label in ((exam.slot_creation_start, exam.slot_creation_end, "Slot creation"), (exam.booking_start, exam.booking_end, "Booking")):
+                    if bool(start) != bool(end):
+                        raise ValueError(label + " start and end must both be set.")
                     if start and end and start >= end:
                         raise ValueError(label + " start must be before its end.")
+                if (exam.slot_creation_end and exam.booking_start
+                        and exam.slot_creation_end > exam.booking_start):
+                    raise ValueError("Student booking must start after slot creation closes.")
+                if exam.status in ("Slot Creation", "Booking Open"):
+                    if not exam.slot_creation_start or not exam.slot_creation_end:
+                        raise ValueError("Set both slot-creation dates before opening examiner slot creation.")
+                    if course.status != "Active":
+                        raise ValueError("Activate the course before opening examination scheduling.")
+                    if exam.slot_creation_end <= datetime.now() and exam.status == "Slot Creation":
+                        raise ValueError("The slot-creation period must still be open or in the future.")
+                if exam.status == "Booking Open":
+                    if not exam.booking_start or not exam.booking_end:
+                        raise ValueError("Set both booking dates before opening student booking.")
+                    if exam.booking_end <= datetime.now():
+                        raise ValueError("The booking deadline must be in the future.")
+                    if exam.slot_creation_end > datetime.now():
+                        raise ValueError("Student booking can open after the slot-creation period ends.")
                 try:
                     examiner_ids = {int(value) for value in request.form.getlist("examiner_ids")}
                 except ValueError:
@@ -313,6 +362,15 @@ def create_app(test_config=None):
                 ).all() if examiner_ids else []
                 if len(assigned) != len(examiner_ids):
                     raise ValueError("Only active, approved examiners can be assigned.")
+                if exam.status in ("Slot Creation", "Booking Open") and not assigned:
+                    raise ValueError("Assign at least one approved examiner before opening slot creation.")
+                if exam.status == "Booking Open" and not any(
+                    slot.status == "Available"
+                    and slot.available_seats > 0
+                    and datetime.combine(slot.slot_date, slot.start_time) > datetime.now()
+                    for slot in exam.slots
+                ):
+                    raise ValueError("Create at least one future slot with available seats before opening student booking.")
                 exam.assigned_examiners = assigned
                 db.session.add(exam)
                 if previous_status != exam.status:
@@ -363,7 +421,11 @@ def create_app(test_config=None):
             try:
                 maximum = float(request.form.get("maximum_marks", ""))
                 weightage = float(request.form.get("weightage", ""))
-                if not criterion or maximum <= 0 or weightage <= 0:
+                if (not criterion or len(criterion) > 150
+                        or not math.isfinite(maximum) or maximum <= 0
+                        or maximum > exam.maximum_marks
+                        or not math.isfinite(weightage) or weightage <= 0
+                        or weightage > 100):
                     raise ValueError()
                 rubric_id = request.form.get("rubric_id", type=int)
                 if rubric_id:
@@ -391,7 +453,7 @@ def create_app(test_config=None):
                 return redirect(url_for("rubrics", exam_id=exam.id))
             except (TypeError, ValueError):
                 db.session.rollback()
-                flash("Enter a criterion and positive maximum marks and weightage.", "danger")
+                flash("Enter a criterion, positive marks within the exam maximum, and a weightage from 0.01 to 100.", "danger")
         return render_template("rubrics.html", exam=exam, editing=editing)
 
     @app.route("/admin/rubrics/<int:rubric_id>/delete", methods=["POST"])
@@ -422,8 +484,9 @@ def create_app(test_config=None):
         name = request.form.get("name", "").strip()
         email = request.form.get("email", "").strip().lower()
         password = request.form.get("password", "")
-        if not name or "@" not in email or len(password) < 8:
-            flash("Enter a name, valid email and password of at least 8 characters.", "danger")
+        if (not name or len(name) > 120 or not valid_email(email)
+                or len(password) < 8 or len(password) > 128):
+            flash("Enter a name, valid email and a password between 8 and 128 characters.", "danger")
         elif User.query.filter_by(email=email).first():
             flash("An account with that email already exists.", "danger")
         else:
@@ -562,13 +625,19 @@ def create_app(test_config=None):
             duplicate = User.query.filter(
                 User.email == email, User.id != g.user.id
             ).first()
-            if not name or "@" not in email or duplicate:
+            if not name or len(name) > 120 or not valid_email(email) or duplicate:
                 flash("Enter a name and a valid email that is not already in use.", "danger")
             else:
                 g.user.name = name
                 g.user.email = email
-                profile.contact_details = request.form.get("contact_details", "").strip() or None
-                profile.department = request.form.get("department", "").strip() or None
+                contact = request.form.get("contact_details", "").strip()
+                department = request.form.get("department", "").strip()
+                if len(contact) > 100 or len(department) > 100:
+                    db.session.rollback()
+                    flash("Contact details and department must be 100 characters or fewer.", "danger")
+                    return render_template("examiner_profile.html", profile=profile)
+                profile.contact_details = contact or None
+                profile.department = department or None
                 db.session.commit()
                 flash("Your profile has been updated.", "success")
                 return redirect(url_for("examiner_profile"))
@@ -592,16 +661,7 @@ def create_app(test_config=None):
                 flash("Slots can only be created during the Admin-configured slot creation window.", "warning")
             else:
                 try:
-                    slot_date = date.fromisoformat(request.form.get("slot_date", ""))
-                    start_time = time.fromisoformat(request.form.get("start_time", ""))
-                    end_time = time.fromisoformat(request.form.get("end_time", ""))
-                    capacity = request.form.get("capacity", type=int)
-                    if slot_date < date.today():
-                        raise ValueError("Choose a future date for the examination slot.")
-                    if end_time <= start_time:
-                        raise ValueError("The slot end time must be later than its start time.")
-                    if not capacity or capacity < 1:
-                        raise ValueError("Capacity must be at least one student.")
+                    slot_date, start_time, end_time, capacity = parse_slot_form()
                     conflict = ExaminationSlot.query.filter(
                         ExaminationSlot.examiner_id == profile.id,
                         ExaminationSlot.slot_date == slot_date,
@@ -650,16 +710,7 @@ def create_app(test_config=None):
             return redirect(url_for("examiner_dashboard"))
         if request.method == "POST":
             try:
-                slot_date = date.fromisoformat(request.form.get("slot_date", ""))
-                start_time = time.fromisoformat(request.form.get("start_time", ""))
-                end_time = time.fromisoformat(request.form.get("end_time", ""))
-                capacity = request.form.get("capacity", type=int)
-                if slot_date < date.today():
-                    raise ValueError("Choose a future date for the examination slot.")
-                if end_time <= start_time:
-                    raise ValueError("The slot end time must be later than its start time.")
-                if not capacity or capacity < 1:
-                    raise ValueError("Capacity must be at least one student.")
+                slot_date, start_time, end_time, capacity = parse_slot_form()
                 conflict = ExaminationSlot.query.filter(
                     ExaminationSlot.id != slot.id,
                     ExaminationSlot.examiner_id == profile.id,
@@ -737,7 +788,10 @@ def create_app(test_config=None):
                 submitted_scores = {}
                 for rubric in rubrics_for_exam:
                     marks = float(request.form.get("score_" + str(rubric.id), ""))
-                    if marks < 0 or marks > rubric.maximum_marks:
+                    if (not math.isfinite(marks) or marks < 0
+                            or not math.isfinite(rubric.maximum_marks)
+                            or rubric.maximum_marks <= 0
+                            or marks > rubric.maximum_marks):
                         raise ValueError(
                             "Marks for " + rubric.criterion_name +
                             " must be between 0 and " + str(rubric.maximum_marks) + "."
@@ -745,7 +799,7 @@ def create_app(test_config=None):
                     submitted_scores[rubric.id] = marks
                 remarks = request.form.get("remarks", "").strip()
                 total_weight = sum(rubric.weightage for rubric in rubrics_for_exam)
-                if total_weight <= 0:
+                if not math.isfinite(total_weight) or total_weight <= 0:
                     raise ValueError("The examination rubric weights must add up to more than zero.")
                 weighted_ratio = sum(
                     (submitted_scores[rubric.id] / rubric.maximum_marks)
@@ -861,7 +915,7 @@ def create_app(test_config=None):
             duplicate = User.query.filter(
                 User.email == email, User.id != g.user.id
             ).first()
-            if not name or len(name) > 120 or "@" not in email or len(email) > 150 or duplicate:
+            if not name or len(name) > 120 or not valid_email(email) or duplicate:
                 flash("Enter a name and a valid email address that is not already in use.", "danger")
             else:
                 g.user.name, g.user.email = name, email

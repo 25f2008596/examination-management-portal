@@ -14,10 +14,10 @@
         {% for c in courses %}<option value="{{ c.id }}" {% if editing and editing.course_id == c.id %}selected{% endif %}>{{ c.course_code }} — {{ c.course_name }}</option>{% endfor %}
       </select>
       <label class="form-label" for="exam_name">Name</label>
-      <input class="form-control mb-3" id="exam_name" name="name" required value="{{ editing.name if editing else '' }}">
+      <input class="form-control mb-3" id="exam_name" name="name" maxlength="150" required value="{{ editing.name if editing else '' }}">
       <div class="row g-3">
-        <div class="col-md-6"><label class="form-label" for="exam_type">Type</label><select class="form-select" id="exam_type" name="examination_type">{% for t in types %}<option {% if editing and editing.examination_type == t %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></div>
-        <div class="col-md-6"><label class="form-label" for="exam_status">Status</label><select class="form-select" id="exam_status" name="status">{% for s in statuses %}<option {% if editing and editing.status == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></div>
+        <div class="col-md-6"><label class="form-label" for="exam_type">Type</label><select class="form-select" id="exam_type" name="examination_type" required>{% for t in types %}<option {% if (editing and editing.examination_type == t) or (not editing and loop.first) %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></div>
+        <div class="col-md-6"><label class="form-label" for="exam_status">Status</label><select class="form-select" id="exam_status" name="status" required>{% for s in statuses %}<option {% if (editing and editing.status == s) or (not editing and loop.first) %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></div>
         <div class="col-md-6"><label class="form-label" for="duration">Duration (minutes)</label><input class="form-control" id="duration" type="number" min="1" name="duration_minutes" required value="{{ editing.duration_minutes if editing else 30 }}"></div>
         <div class="col-md-6"><label class="form-label" for="maximum">Maximum marks</label><input class="form-control" id="maximum" type="number" min="1" name="maximum_marks" required value="{{ editing.maximum_marks if editing else 100 }}"></div>
       </div>

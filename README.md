@@ -28,6 +28,7 @@ SQLite data is stored under `instance/emp.db`. Admin registration is disabled; S
 - **Student dashboard and booking system:** implemented: student profile updates, searchable and filterable examinations, available slot details, booking and cancellation within deadlines, schedule and booking history, published marks and feedback, and server-side duplicate, capacity, booking-window, and past-slot checks.
 - **Examination booking history and evaluation tracking:** implemented: append-only booking and reschedule history, prior evaluation snapshots, time-based slot/booking/examination completion tracking, status transition history, student-only personal history, examiner ownership checks, Admin-wide records with marks and remarks, and safe Admin rescheduling/reassignment.
 - **Responsive UI and Styling (optional):** implemented: consistent Bootstrap-based layouts, tablet and phone breakpoints, horizontally scrollable data tables, touch-friendly controls, keyboard focus styles, and responsive Admin course, examiner, and rubric management pages.
+- **Frontend and Backend Validation (optional):** implemented: HTML5 constraints and Flask-side checks for account fields, dates and booking timelines, examiner slot dates and capacity, duplicate/full-slot booking attempts, rubric limits, and finite/in-range evaluation marks.
 - **Next:** Complete remaining optional milestones and prepare final project submission materials.
 
 ## Notes
