@@ -85,7 +85,7 @@ def create_app(test_config=None):
             return "An account with that email already exists."
         return None
 
-    def parse_slot_form():
+    def parse_slot_form(exam):
         slot_date = date.fromisoformat(request.form.get("slot_date", ""))
         start_time = time.fromisoformat(request.form.get("start_time", ""))
         end_time = time.fromisoformat(request.form.get("end_time", ""))
@@ -95,6 +95,16 @@ def create_app(test_config=None):
             raise ValueError("Choose a slot that starts in the future.")
         if end_time <= start_time:
             raise ValueError("The slot end time must be later than its start time.")
+        slot_duration_seconds = (
+            datetime.combine(slot_date, end_time)
+            - datetime.combine(slot_date, start_time)
+        ).total_seconds()
+        expected_duration_seconds = exam.duration_minutes * 60
+        if slot_duration_seconds != expected_duration_seconds:
+            raise ValueError(
+                f"The slot must be exactly {exam.duration_minutes} minutes "
+                "to match this examination's duration."
+            )
         if not capacity or capacity < 1:
             raise ValueError("Capacity must be at least one student.")
         return slot_date, start_time, end_time, capacity
@@ -154,10 +164,18 @@ def create_app(test_config=None):
         now = now or datetime.now()
         changed = False
         for exam in Examination.query.all():
-            if (exam.status == "Booking Open" and exam.booking_end
-                    and now > exam.booking_end):
-                changed = record_exam_status(
-                    exam, "Closed", "Booking period ended.") or changed
+            if exam.status in ("Slot Creation", "Booking Open"):
+                if exam.booking_end and now > exam.booking_end:
+                    changed = record_exam_status(
+                        exam, "Closed", "Booking period ended.") or changed
+                elif (exam.status == "Slot Creation" and exam.booking_start
+                      and now >= exam.booking_start
+                      and (not exam.slot_creation_end
+                           or now >= exam.slot_creation_end)):
+                    changed = record_exam_status(
+                        exam, "Booking Open",
+                        "Student booking window opened automatically.",
+                    ) or changed
 
             active_slots = [slot for slot in exam.slots if slot.status != "Cancelled"]
             for slot in active_slots:
@@ -302,7 +320,7 @@ def create_app(test_config=None):
                 db.session.commit()
                 flash("Course saved.", "success")
                 return redirect(url_for("courses"))
-        return render_template("courses.html", courses=Course.query.order_by(Course.course_code).all(), editing=editing)
+        return render_template("courses.html", courses=Course.query.order_by(Course.id).all(), editing=editing)
 
     @app.route("/admin/courses/<int:course_id>/delete", methods=["POST"])
     @roles_required("Admin")
@@ -432,6 +450,8 @@ def create_app(test_config=None):
     def rubrics(exam_id):
         exam = db.get_or_404(Examination, exam_id)
         editing = db.get_or_404(ExaminationRubric, request.args.get("edit", type=int)) if request.args.get("edit", type=int) else None
+        if editing and editing.examination_id != exam.id:
+            abort(404)
         if request.method == "POST":
             criterion = request.form.get("criterion_name", "").strip()
             try:
@@ -541,13 +561,26 @@ def create_app(test_config=None):
         refresh_completion_statuses()
         search = request.args.get("q", "").strip()
         students = User.query.filter_by(role="Student")
+        examiners = ExaminerProfile.query.join(User).filter(User.role == "Examiner")
         exams = Examination.query
         bookings = Booking.query.join(User, Booking.student_id == User.id)
         if search:
             students = students.filter((User.name.ilike("%" + search + "%")) | (User.email.ilike("%" + search + "%")) | (User.id == int(search) if search.isdigit() else False))
+            examiners = examiners.filter((User.name.ilike("%" + search + "%")) | (User.email.ilike("%" + search + "%")) | (User.id == int(search) if search.isdigit() else False))
             exams = exams.filter((Examination.name.ilike("%" + search + "%")) | (Examination.id == int(search) if search.isdigit() else False))
             bookings = bookings.filter((User.name.ilike("%" + search + "%")) | (Booking.id == int(search) if search.isdigit() else False))
-        return render_template("records.html", students=students.all(), examinations=exams.all(), slots=ExaminationSlot.query.order_by(ExaminationSlot.slot_date).all(), bookings=bookings.order_by(Booking.id.desc()).all(), examiners=ExaminerProfile.query.filter_by(status="Approved").all())
+        available_examiners = ExaminerProfile.query.join(User).filter(
+            ExaminerProfile.status == "Approved", User.is_active.is_(True)
+        ).order_by(User.name).all()
+        return render_template(
+            "records.html",
+            students=students.order_by(User.name).all(),
+            examiners=examiners.order_by(User.name).all(),
+            examinations=exams.all(),
+            slots=ExaminationSlot.query.order_by(ExaminationSlot.slot_date).all(),
+            bookings=bookings.order_by(Booking.id.desc()).all(),
+            available_examiners=available_examiners,
+        )
 
     @app.route("/admin/bookings/<int:booking_id>/reschedule", methods=["POST"])
     @roles_required("Admin")
@@ -755,7 +788,7 @@ def create_app(test_config=None):
                 flash("Slots can only be created during the Admin-configured slot creation window.", "warning")
             else:
                 try:
-                    slot_date, start_time, end_time, capacity = parse_slot_form()
+                    slot_date, start_time, end_time, capacity = parse_slot_form(exam)
                     db.session.execute(
                         update(ExaminerProfile)
                         .where(ExaminerProfile.id == profile.id)
@@ -823,7 +856,7 @@ def create_app(test_config=None):
             return redirect(url_for("examiner_dashboard"))
         if request.method == "POST":
             try:
-                slot_date, start_time, end_time, capacity = parse_slot_form()
+                slot_date, start_time, end_time, capacity = parse_slot_form(slot.examination)
                 conflict = ExaminationSlot.query.filter(
                     ExaminationSlot.id != slot.id,
                     ExaminationSlot.examiner_id == profile.id,

@@ -3,7 +3,7 @@
 {% block content %}
 <div class="page-kicker">Admin workspace · {{ exam.course.course_code }}</div>
 <h1 class="page-title">Rubric for {{ exam.name }}</h1>
-<p class="page-intro">Define the criteria examiners will use to score this examination.</p>
+<p class="page-intro">Add or edit the scoring criteria examiners will use. Examination details are managed separately.</p>
 <form class="card rubric-form p-3 p-lg-4 mb-4" method="post">
   <h2 class="h4 mb-3">{{ 'Edit criterion' if editing else 'Add a criterion' }}</h2>
   <input type="hidden" name="rubric_id" value="{{ editing.id if editing else '' }}">
@@ -12,13 +12,13 @@
     <div class="col-sm-6 col-md-3 col-lg-2"><label class="form-label" for="maximum_marks">Maximum marks</label><input class="form-control" id="maximum_marks" name="maximum_marks" type="number" min="0.01" max="{{ exam.maximum_marks }}" step="0.01" required value="{{ editing.maximum_marks if editing else '' }}"></div>
     <div class="col-sm-6 col-md-3 col-lg-2"><label class="form-label" for="weightage">Weightage</label><input class="form-control" id="weightage" name="weightage" type="number" min="0.01" max="100" step="0.01" required value="{{ editing.weightage if editing else '' }}"></div>
     <div class="col-md-6 col-lg-3"><label class="form-label" for="description">Description</label><input class="form-control" id="description" name="description" maxlength="500" value="{{ editing.description if editing else '' }}"></div>
-    <div class="col-md-6 col-lg-1"><button class="btn btn-primary w-100">{{ 'Save' if editing else 'Add' }}</button></div>
+    <div class="col-md-6 col-lg-1"><button class="btn btn-primary w-100">{{ 'Save criterion' if editing else 'Add criterion' }}</button>{% if editing %}<a class="btn btn-sm btn-link px-0" href="{{ url_for('rubrics', exam_id=exam.id) }}">Cancel edit</a>{% endif %}</div>
   </div>
 </form>
 <section class="card p-3 p-lg-4" aria-labelledby="criteria-heading">
   <div class="d-flex justify-content-between align-items-center gap-2 mb-2"><h2 class="h4 mb-0" id="criteria-heading">Evaluation criteria</h2><span class="count-pill">{{ exam.rubrics|length }} criteria</span></div>
   <div class="table-responsive"><table class="table align-middle"><thead><tr><th>Criterion</th><th>Maximum</th><th>Weightage</th><th>Description</th><th>Actions</th></tr></thead><tbody>
-  {% for rubric in exam.rubrics %}<tr><td class="fw-semibold">{{ rubric.criterion_name }}</td><td>{{ rubric.maximum_marks }}</td><td>{{ rubric.weightage }}%</td><td>{{ rubric.description or '—' }}</td><td><div class="d-flex flex-wrap align-items-center gap-2"><a class="btn btn-sm btn-outline-primary" href="{{ url_for('rubrics',exam_id=exam.id,edit=rubric.id) }}">Edit</a><form method="post" action="{{ url_for('delete_rubric',rubric_id=rubric.id) }}"><button class="btn btn-sm btn-outline-danger">Delete</button></form></div></td></tr>{% else %}<tr><td colspan="5" class="text-muted py-4">No criteria yet. Add a criterion using the form.</td></tr>{% endfor %}
+  {% for rubric in exam.rubrics %}<tr><td class="fw-semibold">{{ rubric.criterion_name }}</td><td>{{ rubric.maximum_marks }}</td><td>{{ rubric.weightage }}%</td><td>{{ rubric.description or '—' }}</td><td><div class="d-flex flex-wrap align-items-center gap-2"><a class="btn btn-sm btn-outline-primary" href="{{ url_for('rubrics',exam_id=exam.id,edit=rubric.id) }}">Edit criterion</a><form method="post" action="{{ url_for('delete_rubric',rubric_id=rubric.id) }}"><button class="btn btn-sm btn-outline-danger">Delete</button></form></div></td></tr>{% else %}<tr><td colspan="5" class="text-muted py-4">No criteria yet. Add a criterion using the form.</td></tr>{% endfor %}
   </tbody></table></div>
 </section>
 <style>.rubric-form{max-width:1080px}</style>

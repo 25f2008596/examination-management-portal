@@ -7,7 +7,7 @@
 <div class="row g-4">
   <div class="col-xl-5">
     <form class="card p-3 p-lg-4" method="post">
-      <h2 class="h4 mb-3">{{ 'Edit examination' if editing else 'Create examination' }}</h2>
+      <div class="d-flex justify-content-between align-items-start gap-2"><h2 class="h4 mb-3">{{ 'Edit examination details' if editing else 'Create examination' }}</h2>{% if editing %}<a class="btn btn-sm btn-outline-primary" href="{{ url_for('rubrics', exam_id=editing.id) }}">Manage rubric criteria</a>{% endif %}</div>
       <input type="hidden" name="exam_id" value="{{ editing.id if editing else '' }}">
       <label class="form-label" for="course_id">Course</label>
       <select class="form-select mb-3" id="course_id" name="course_id" required>
@@ -37,7 +37,7 @@
     <div class="card p-3 p-lg-4 table-responsive">
       <div class="d-flex justify-content-between align-items-center mb-2"><h2 class="h4 mb-0">Examination list</h2><span class="count-pill">{{ examinations|length }} total</span></div>
       <table class="table align-middle"><thead><tr><th>Exam</th><th>Course</th><th>Examiner team</th><th>Status</th><th>Actions</th></tr></thead><tbody>
-      {% for e in examinations %}<tr><td><strong>{{ e.name }}</strong><small class="d-block text-muted">{{ e.examination_type }} · {{ e.duration_minutes }} min · {{ e.maximum_marks }} marks</small></td><td>{{ e.course.course_code }}</td><td>{% for p in e.assigned_examiners %}<span class="d-block">{{ p.user.name }}</span>{% else %}<span class="text-muted">Unassigned</span>{% endfor %}</td><td><span class="status-pill">{{ e.status }}</span></td><td><a href="{{ url_for('examinations', edit=e.id) }}">Edit</a><br><a href="{{ url_for('rubrics', exam_id=e.id) }}">Rubrics</a></td></tr>{% else %}<tr><td colspan="5" class="text-muted py-4">No examinations yet. Create a course first.</td></tr>{% endfor %}
+      {% for e in examinations %}<tr><td><strong>{{ e.name }}</strong><small class="d-block text-muted">{{ e.examination_type }} · {{ e.duration_minutes }} min · {{ e.maximum_marks }} marks</small></td><td>{{ e.course.course_code }}</td><td>{% for p in e.assigned_examiners %}<span class="d-block">{{ p.user.name }}</span>{% else %}<span class="text-muted">Unassigned</span>{% endfor %}</td><td><span class="status-pill">{{ e.status }}</span></td><td><a class="btn btn-sm btn-outline-primary mb-1" href="{{ url_for('examinations', edit=e.id) }}">Edit exam details</a><a class="btn btn-sm btn-primary" href="{{ url_for('rubrics', exam_id=e.id) }}">Manage rubric criteria ({{ e.rubrics|length }})</a></td></tr>{% else %}<tr><td colspan="5" class="text-muted py-4">No examinations yet. Create a course first.</td></tr>{% endfor %}
       </tbody></table>
     </div>
   </div>
