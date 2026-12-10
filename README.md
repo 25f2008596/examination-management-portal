@@ -1,39 +1,72 @@
 # Examination Management Portal
 
-Flask and SQLite application for managing courses, examinations, examiner access, examination rubrics, slots, bookings, and results.
+A Flask web application for coordinating courses, examinations, examiner assignments, student bookings, evaluations, and results.
 
 ## Technology
 
-- Python, Flask, Jinja2, HTML, CSS, Bootstrap
+- Python, Flask, Jinja2, HTML, CSS, and Bootstrap
 - SQLite through Flask-SQLAlchemy
-- No JavaScript is used for core application requirements
+- Core validation and role permissions are enforced on the server; JavaScript adds the login show/hide password control
 
 ## Local setup
 
 1. Create and activate a virtual environment: `python -m venv .venv`
 2. Install dependencies: `pip install -r requirements.txt`
-3. Set a private session key before running outside a local demo: `SECRET_KEY=...` (PowerShell: `$env:SECRET_KEY="..."`).
-   The app uses a random local key if `SECRET_KEY` is unset. SQLite is the default; set `DATABASE_URL` to use another supported database.
-4. Create the database and pre-existing Admin account: `python seed_admin.py`. The script prompts for the Admin name, email, and password. It creates SQLite tables programmatically and will not create a duplicate Admin.
-5. Start the app: `python app.py`, then open `http://127.0.0.1:5000`.
+3. For a shared or deployed instance, set a private `SECRET_KEY`. In PowerShell: `$env:SECRET_KEY="your-private-key"`. If unset, the app generates a temporary key for local use. SQLite is the default; set `DATABASE_URL` to use another supported database.
+4. Create the database and pre-existing Admin account: `python seed_admin.py`. The script prompts for the Admin name, email, and password, creates the tables, and avoids creating a duplicate Admin.
+5. Start the app with `python app.py` and open `http://127.0.0.1:5000`.
 
-SQLite data is stored under `instance/emp.db`. Admin registration is disabled; Students and Examiners register through the application. Examiner accounts cannot access their dashboard until an Admin approves them.
+The default SQLite database is stored at `instance/emp.db`. Admin self-registration is disabled. Students and Examiners can register; Examiner access requires Admin approval.
 
-## Milestone progress
+## Implemented functionality
 
-- **Milestone 0 — Repository setup:** complete.
-- **Database models and schema setup:** complete (see `models.py` and `seed_admin.py`).
-- **Authentication and role-based access:** implemented: Student and Examiner registration, login/logout for all roles, pending Examiner approval, and protected role dashboards.
-- **Admin dashboard and examination management:** implemented: summary counts, course and examination management, examination timelines and statuses, rubric criteria creation/editing, Examiner add/approval/deactivation, searchable records, slot listing, booking rescheduling, and Examiner reassignment.
-- **Examiner dashboard and slot management:** implemented: profile updates, Admin assignment of examiners to examinations, assigned-exam dashboard, slot creation during the configured window, slot updates/removal before booking, booked-student lists, rubric-based evaluation, published marks and remarks, and examiner ownership checks.
-- **Student dashboard and booking system:** implemented: student profile updates, searchable and filterable examinations, available slot details, booking and cancellation within deadlines, schedule and booking history, published marks and feedback, and server-side duplicate, capacity, booking-window, and past-slot checks.
-- **Examination booking history and evaluation tracking:** implemented: append-only booking and reschedule history, prior evaluation snapshots, time-based slot/booking/examination completion tracking, status transition history, student-only personal history, examiner ownership checks, Admin-wide records with marks and remarks, and safe Admin rescheduling/reassignment.
-- **Responsive UI and Styling (optional):** implemented: consistent Bootstrap-based layouts, tablet and phone breakpoints, horizontally scrollable data tables, touch-friendly controls, keyboard focus styles, and responsive Admin course, examiner, and rubric management pages.
-- **Frontend and Backend Validation (optional):** implemented: HTML5 constraints and Flask-side checks for account fields, dates and booking timelines, examiner slot dates and capacity, duplicate/full-slot booking attempts, rubric limits, and finite/in-range evaluation marks.
-- **Next:** Complete remaining optional milestones and prepare final project submission materials.
+### Authentication and accounts
 
-## Notes
+- Login and logout for Admins, Examiners, and Students
+- Student and Examiner self-registration; Admin accounts are created separately
+- Admin approval and activation controls for Examiner accounts
+- Role-protected dashboards and profile editing
+- Login page show/hide password control
 
-- Keep `SECRET_KEY` private and set a strong value for any shared or deployed instance.
-- Destructive removal is blocked when a course/examination/rubric has dependent records so examination history is preserved.
-- Use one unique Git commit per milestone as required by the project brief.
+### Admin
+
+- Dashboard totals for courses, examinations, Examiners, Students, slots, and bookings
+- Course, examination, and rubric management, including rubric criterion editing
+- Examiner approval, activation, and deactivation
+- Examination timelines for examiner slot creation and student booking
+- Searchable student and Examiner records, examinations, slots, and bookings
+- Booking rescheduling and slot Examiner reassignment with history
+- Examination status and booking history views
+
+### Examiner
+
+- Dashboard with assigned examinations, slots, booked students, and pending evaluations
+- Slot creation only during the configured slot-creation window
+- Slot updates or removal before booking starts and before any booking exists
+- Slot duration must exactly match the duration set by the Admin
+- Booked-student lists and rubric-based evaluation with marks and remarks
+
+### Student
+
+- Search and filter examinations and view available slots
+- Book an available slot, with duplicate-booking, booking-window, and capacity checks
+- Cancel a booking before the deadline
+- View schedule, upcoming examinations, booking and examination history
+- View published marks and examiner feedback
+- Update profile
+
+### Scheduling, history, and validation
+
+- Capacity limits prevent overbooking; full slots close to further bookings
+- Examination booking statuses include Booked, Cancelled, and Completed
+- Booking and Examiner assignment changes are retained in history
+- Examination status changes from Slot Creation to Booking Open when the scheduled booking start time is reached, and to Closed after the booking end time. The update occurs on the next application request or page refresh.
+- Examiners can evaluate only students booked into their own slots, and only after the slot ends
+- Server-side validation checks account fields, dates, capacities, rubrics, and evaluation marks
+- Responsive layouts support desktop, tablet, and phone screens
+
+## Data and project notes
+
+- Keep `SECRET_KEY` private; configure a stable value for shared or deployed use.
+- Deletion of courses, examinations, or rubric criteria is blocked when dependent history or records must be preserved.
+- Before submission, manually verify the Admin, Examiner, and Student workflows using separate test accounts and a test examination.
