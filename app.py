@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from models import (Assessment, AssessmentRevision, Booking, BookingHistory, Course,
                     Examination, ExaminationStatusHistory,
                     ExaminationRubric, ExaminationSlot, ExaminerProfile,
-                    RubricScore, User, db)
+                    RubricScore, SlotAssignmentHistory, User, db)
 
 
 def create_app(test_config=None):
@@ -41,6 +41,7 @@ def create_app(test_config=None):
         if g.user and not g.user.is_active:
             session.clear()
             g.user = None
+        refresh_completion_statuses()
 
     def roles_required(*roles):
         def decorator(view):
@@ -147,6 +148,9 @@ def create_app(test_config=None):
 
     def refresh_completion_statuses(now=None):
         """Persist time-based closure/completion while preserving cancelled records."""
+        if getattr(g, "completion_statuses_refreshed", False):
+            return
+        g.completion_statuses_refreshed = True
         now = now or datetime.now()
         changed = False
         for exam in Examination.query.all():
@@ -548,56 +552,132 @@ def create_app(test_config=None):
     @app.route("/admin/bookings/<int:booking_id>/reschedule", methods=["POST"])
     @roles_required("Admin")
     def reschedule_booking(booking_id):
-        refresh_completion_statuses()
-        booking = db.get_or_404(Booking, booking_id)
-        slot = db.get_or_404(ExaminationSlot, request.form.get("slot_id", type=int))
-        old_slot = booking.slot
-        if booking.status != "Booked":
-            flash("Only an active booking can be rescheduled; completed and cancelled history is preserved.", "warning")
-        elif slot.id == old_slot.id:
-            flash("This student is already assigned to that slot.", "info")
-        elif (slot.examination_id != old_slot.examination_id
-              or slot.status in ("Cancelled", "Completed")
-              or datetime.combine(slot.slot_date, slot.start_time) <= datetime.now()
-              or slot.available_seats <= 0):
-            flash("Choose an available slot for the same examination.", "danger")
-        else:
-            booking.slot_id = slot.id
-            db.session.flush()
-            db.session.add(BookingHistory(
-                booking=booking,
-                action="Rescheduled",
-                slot=slot,
-                previous_slot=old_slot,
-                details="Admin rescheduled the examination booking.",
-            ))
-            old_remaining = db.session.query(func.count(Booking.id)).filter(
-                Booking.slot_id == old_slot.id, Booking.status == "Booked"
-            ).scalar()
-            new_count = db.session.query(func.count(Booking.id)).filter(
+        slot_id = request.form.get("slot_id", type=int)
+        if not slot_id:
+            abort(404)
+
+        try:
+            # Lock this booking first so two Admins cannot move the same row
+            # concurrently, then lock the target slot for capacity accounting.
+            locked_booking = db.session.execute(
+                update(Booking)
+                .where(Booking.id == booking_id)
+                .values(slot_id=Booking.slot_id)
+            )
+            if locked_booking.rowcount != 1:
+                abort(404)
+            booking = db.get_or_404(Booking, booking_id)
+            db.session.refresh(booking)
+            # Take the target slot's write lock before checking seats. This is
+            # the same serialization point used by student booking.
+            db.session.execute(
+                update(ExaminationSlot)
+                .where(ExaminationSlot.id == slot_id)
+                .values(status=ExaminationSlot.status)
+            )
+            slot = db.get_or_404(ExaminationSlot, slot_id)
+            db.session.refresh(slot)
+            old_slot = booking.slot
+            target_booked_count = db.session.query(func.count(Booking.id)).filter(
                 Booking.slot_id == slot.id, Booking.status == "Booked"
             ).scalar()
-            if old_slot.status == "Full" and old_remaining < old_slot.capacity:
-                old_slot.status = "Available"
-            if new_count >= slot.capacity:
-                slot.status = "Full"
-            db.session.commit()
-            flash("Booking rescheduled.", "success")
+
+            # Recheck capacity from the database after taking the slot lock;
+            # ORM relationship collections may have been loaded before locking.
+            if slot.status not in ("Cancelled", "Completed"):
+                slot.status = (
+                    "Full" if target_booked_count >= slot.capacity else "Available"
+                )
+
+            if booking.status != "Booked":
+                flash("Only an active booking can be rescheduled; completed and cancelled history is preserved.", "warning")
+            elif booking.assessment is not None:
+                flash("A booking with an evaluation cannot be rescheduled.", "warning")
+            elif slot.id == old_slot.id:
+                flash("This student is already assigned to that slot.", "info")
+            elif (slot.examination_id != old_slot.examination_id
+                  or slot.status != "Available"
+                  or datetime.combine(slot.slot_date, slot.start_time) <= datetime.now()
+                  or target_booked_count >= slot.capacity):
+                flash("Choose a future available slot for the same examination.", "danger")
+            else:
+                booking.slot_id = slot.id
+                db.session.flush()
+                db.session.add(BookingHistory(
+                    booking=booking,
+                    action="Rescheduled",
+                    slot=slot,
+                    previous_slot=old_slot,
+                    details="Admin rescheduled the examination booking.",
+                ))
+                old_remaining = db.session.query(func.count(Booking.id)).filter(
+                    Booking.slot_id == old_slot.id, Booking.status == "Booked"
+                ).scalar()
+                new_count = db.session.query(func.count(Booking.id)).filter(
+                    Booking.slot_id == slot.id, Booking.status == "Booked"
+                ).scalar()
+                if old_slot.status == "Full" and old_remaining < old_slot.capacity:
+                    old_slot.status = "Available"
+                slot.status = "Full" if new_count >= slot.capacity else "Available"
+                db.session.commit()
+                flash("Booking rescheduled. The previous slot remains in the history.", "success")
+        except (IntegrityError, OperationalError):
+            db.session.rollback()
+            flash("That slot changed while the booking was being moved. Choose another available slot.", "warning")
         return redirect(url_for("records"))
 
     @app.route("/admin/slots/<int:slot_id>/examiner", methods=["POST"])
     @roles_required("Admin")
     def change_slot_examiner(slot_id):
+        refresh_completion_statuses()
         slot = db.get_or_404(ExaminationSlot, slot_id)
         profile = db.get_or_404(ExaminerProfile, request.form.get("examiner_id", type=int))
+        db.session.execute(
+            update(ExaminationSlot)
+            .where(ExaminationSlot.id == slot.id)
+            .values(status=ExaminationSlot.status)
+        )
+        db.session.refresh(slot)
+        db.session.execute(
+            update(ExaminerProfile)
+            .where(ExaminerProfile.id == profile.id)
+            .values(status=ExaminerProfile.status)
+        )
+        db.session.refresh(profile)
         if profile.status != "Approved" or not profile.user.is_active:
             flash("Only an approved examiner can be assigned.", "danger")
+        elif profile.id == slot.examiner_id:
+            flash("This examiner is already assigned to the slot.", "info")
+        elif (slot.status in ("Cancelled", "Completed")
+              or datetime.combine(slot.slot_date, slot.end_time) <= datetime.now()
+              or any(booking.status == "Completed" or booking.assessment
+                     for booking in slot.bookings)):
+            flash("Past, cancelled, completed, or evaluated slots keep their historical examiner.", "warning")
         else:
-            if slot.examination not in profile.assigned_examinations:
-                profile.assigned_examinations.append(slot.examination)
-            slot.examiner_id = profile.id
-            db.session.commit()
-            flash("Slot examiner assignment updated.", "success")
+            conflict = ExaminationSlot.query.filter(
+                ExaminationSlot.examiner_id == profile.id,
+                ExaminationSlot.id != slot.id,
+                ExaminationSlot.slot_date == slot.slot_date,
+                ExaminationSlot.start_time < slot.end_time,
+                ExaminationSlot.end_time > slot.start_time,
+                ExaminationSlot.status.notin_(("Cancelled", "Completed")),
+            ).first()
+            if conflict:
+                flash("That examiner already has an overlapping slot.", "danger")
+            else:
+                previous_examiner = slot.examiner
+                if slot.examination not in profile.assigned_examinations:
+                    profile.assigned_examinations.append(slot.examination)
+                db.session.add(SlotAssignmentHistory(
+                    slot=slot,
+                    previous_examiner=previous_examiner,
+                    new_examiner=profile,
+                    changed_by=g.user,
+                    details="Admin reassigned the examination slot.",
+                ))
+                slot.examiner_id = profile.id
+                db.session.commit()
+                flash("Slot examiner assignment updated and recorded.", "success")
         return redirect(url_for("records"))
 
     @app.route("/examiner")
@@ -676,6 +756,12 @@ def create_app(test_config=None):
             else:
                 try:
                     slot_date, start_time, end_time, capacity = parse_slot_form()
+                    db.session.execute(
+                        update(ExaminerProfile)
+                        .where(ExaminerProfile.id == profile.id)
+                        .values(status=ExaminerProfile.status)
+                    )
+                    db.session.refresh(profile)
                     conflict = ExaminationSlot.query.filter(
                         ExaminationSlot.examiner_id == profile.id,
                         ExaminationSlot.slot_date == slot_date,
@@ -719,6 +805,19 @@ def create_app(test_config=None):
         slot = db.get_or_404(ExaminationSlot, slot_id)
         if slot.examiner_id != profile.id:
             abort(403)
+        if request.method == "POST":
+            db.session.execute(
+                update(ExaminationSlot)
+                .where(ExaminationSlot.id == slot.id)
+                .values(status=ExaminationSlot.status)
+            )
+            db.session.refresh(slot)
+            db.session.execute(
+                update(ExaminerProfile)
+                .where(ExaminerProfile.id == profile.id)
+                .values(status=ExaminerProfile.status)
+            )
+            db.session.refresh(profile)
         if not slot_can_be_changed(slot):
             flash("This slot can no longer be changed because student booking has started or a booking exists.", "warning")
             return redirect(url_for("examiner_dashboard"))
@@ -789,6 +888,10 @@ def create_app(test_config=None):
             abort(403)
         if booking.status not in ("Booked", "Completed"):
             abort(404)
+        slot_ends_at = datetime.combine(booking.slot.slot_date, booking.slot.end_time)
+        if datetime.now() < slot_ends_at:
+            flash("Evaluation becomes available after the scheduled slot has ended.", "warning")
+            return redirect(url_for("examiner_slot_students", slot_id=booking.slot_id))
         exam = booking.slot.examination
         rubrics_for_exam = ExaminationRubric.query.filter_by(
             examination_id=exam.id
@@ -1028,6 +1131,7 @@ def create_app(test_config=None):
                 .values(status=ExaminationSlot.status)
             )
             slot = db.get_or_404(ExaminationSlot, slot_id)
+            db.session.refresh(slot)
             exam = slot.examination
             if not student_booking_is_open(exam):
                 flash("Student booking is not open for this examination.", "warning")
@@ -1092,6 +1196,8 @@ def create_app(test_config=None):
                 .where(ExaminationSlot.id == slot.id)
                 .values(status=ExaminationSlot.status)
             )
+            db.session.refresh(slot)
+            db.session.refresh(booking)
             if booking.status != "Booked":
                 flash("Only an active booking can be cancelled.", "warning")
             elif (not slot.examination.booking_end

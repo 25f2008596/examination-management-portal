@@ -275,6 +275,12 @@ class ExaminationSlot(db.Model):
         "Booking",
         back_populates="slot"
     )
+    assignment_history = db.relationship(
+        "SlotAssignmentHistory",
+        back_populates="slot",
+        cascade="all, delete-orphan",
+        order_by="SlotAssignmentHistory.changed_at",
+    )
 
     @property
     def available_seats(self):
@@ -353,6 +359,38 @@ class BookingHistory(db.Model):
     booking = db.relationship("Booking", back_populates="history_entries")
     slot = db.relationship("ExaminationSlot", foreign_keys=[slot_id])
     previous_slot = db.relationship("ExaminationSlot", foreign_keys=[previous_slot_id])
+
+
+class SlotAssignmentHistory(db.Model):
+    """Audit trail for Admin changes to an examination slot's examiner."""
+
+    __tablename__ = "slot_assignment_history"
+
+    id = db.Column(db.Integer, primary_key=True)
+    slot_id = db.Column(
+        db.Integer,
+        db.ForeignKey("examination_slots.id"),
+        nullable=False,
+        index=True,
+    )
+    previous_examiner_id = db.Column(
+        db.Integer, db.ForeignKey("examiner_profiles.id"), nullable=False
+    )
+    new_examiner_id = db.Column(
+        db.Integer, db.ForeignKey("examiner_profiles.id"), nullable=False
+    )
+    changed_by_id = db.Column(db.Integer, db.ForeignKey("users.id"))
+    changed_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    details = db.Column(db.String(300))
+
+    slot = db.relationship("ExaminationSlot", back_populates="assignment_history")
+    previous_examiner = db.relationship(
+        "ExaminerProfile", foreign_keys=[previous_examiner_id]
+    )
+    new_examiner = db.relationship(
+        "ExaminerProfile", foreign_keys=[new_examiner_id]
+    )
+    changed_by = db.relationship("User", foreign_keys=[changed_by_id])
 
 
 class Assessment(db.Model):
